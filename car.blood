@@ -6,6 +6,12 @@ namespace marque
 pub struct Shape {
     pub era: u64
     pub kind: u8
+    /// Doors on each side.
+    pub doors: u64
+    /// The roof runs all the way to the tail.
+    pub long: bool
+    /// Panels instead of glass behind the front doors.
+    pub blind: bool
     pub open: bool
     /// Separate mudguards and running boards.
     pub winged: bool
@@ -65,7 +71,7 @@ pub fn shape_of(d: Design) -> Shape {
     let winged = e <= 2
     let half = HALF[e]
     let s = Shape {
-        era: e, kind: d.kind, open: d.mid == 0, winged
+        era: e, kind: d.kind, doors: 2, long: false, blind: false, open: d.mid == 0, winged
         front: LENGTH_F[e], back: 0.0 - LENGTH_R[e], half, sill: SILL[e]
         waist: mix(SILL[e], COWL_Y[e], 0.56), nose_mid: 0.5
         round: ROUND[e], nose: NOSE_P[e], tail: TAIL_P[e]
@@ -81,8 +87,14 @@ pub fn shape_of(d: Design) -> Shape {
     let nose_y = NOSE_Y[e]
     let cowl_y = COWL_Y[e]
 
+    // How far the whole body sits above a saloon's, and how far in from the tail a long roof's
+    // glass starts at the waist and at the top.
+    let lift: f32 = 0.0
+    let glass_in: f32 = 0.0
+    let roof_in: f32 = 0.0
     match d.kind {
-        1 => {
+        ROADSTER => {
+            s.doors = 1
             s.cowl -= 0.22
             s.roof_f -= 0.24
             s.roof_r = s.roof_f - 0.62
@@ -94,14 +106,10 @@ pub fn shape_of(d: Design) -> Shape {
             nose_y -= 0.04
             deck -= 0.05
         }
-        2 => {
-            let lift: f32 = if winged { 0.04 } else { 0.16 }
+        TRUCK => {
+            s.doors = 1
+            lift = if winged { 0.04 } else { 0.16 }
             s.roof += if winged { 0.02 } else { 0.26 }
-            s.sill += lift
-            cowl_y += lift
-            nose_y += lift
-            s.waist += lift
-            s.nose_mid += lift * 0.7
             s.wheel *= 1.08
             s.roof_r = s.roof_f - 0.62
             s.glass_r = s.roof_r - 0.12
@@ -111,7 +119,7 @@ pub fn shape_of(d: Design) -> Shape {
             s.tail = 22.0
             s.crown = 0.02
         }
-        3 => {
+        COMPACT => {
             let k: f32 = 0.82
             s.front *= k
             s.back *= if winged { 0.84 } else { 0.78 }
@@ -125,27 +133,190 @@ pub fn shape_of(d: Design) -> Shape {
             s.roof += 0.02
             s.wheel *= 0.94
         }
+        COUPE => {
+            s.doors = 1
+            s.roof_r += 0.28
+            s.glass_r += 0.12
+            s.roof -= if winged { 0.1 } else { 0.06 }
+        }
+        ESTATE => {
+            s.long = true
+            glass_in = 0.1
+            roof_in = 0.26
+            s.tail = 18.0
+        }
+        LIMOUSINE => {
+            s.front += 0.35
+            s.axle_f += 0.35
+            s.cowl += 0.35
+            s.roof_f += 0.35
+            s.back -= 0.5
+            s.axle_r -= 0.5
+            s.roof_r -= 0.5
+            s.glass_r -= 0.5
+            s.roof += 0.05
+        }
+        VAN => {
+            s.doors = 1
+            s.long = true
+            s.blind = true
+            glass_in = 0.08
+            roof_in = 0.16
+            lift = if winged { 0.06 } else { 0.12 }
+            s.roof += if winged { 0.16 } else { 0.42 }
+            s.tail = 22.0
+            if !winged {
+                s.cowl += 0.3
+                s.roof_f += 0.42
+            }
+        }
+        OFF_ROADER => {
+            let k: f32 = 0.84
+            s.long = true
+            glass_in = 0.06
+            roof_in = 0.14
+            lift = if winged { 0.1 } else { 0.2 }
+            s.front *= k
+            s.back *= k
+            s.axle_f *= k
+            s.axle_r *= k
+            s.cowl *= k
+            s.roof_f = s.cowl - 0.1
+            s.roof += if winged { 0.2 } else { 0.3 }
+            s.wheel *= 1.14
+            s.round = 9.0
+            s.nose = 24.0
+            s.tail = 24.0
+            s.cabin = 0.92
+            nose_y = cowl_y - 0.04
+        }
+        CITY_CAR => {
+            let k: f32 = 0.66
+            s.doors = 1
+            s.long = true
+            glass_in = 0.16
+            roof_in = 0.5
+            s.front *= k
+            s.back *= k
+            s.axle_f *= k
+            s.axle_r *= k
+            s.cowl *= 0.7
+            s.roof_f *= 0.6
+            s.half *= 0.84
+            s.wheel *= 0.82
+            s.tail = 9.0
+        }
+        MUSCLE_CAR => {
+            s.doors = 1
+            s.front += 0.12
+            s.cowl -= 0.12
+            s.roof_f -= 0.14
+            s.roof_r += 0.16
+            s.glass_r -= 0.1
+            s.roof -= 0.05
+            s.half += 0.03
+            s.wheel *= 1.06
+            s.tyre *= 1.3
+        }
+        HATCHBACK => {
+            let k: f32 = 0.88
+            s.long = true
+            glass_in = 0.2
+            roof_in = 0.6
+            s.front *= k
+            s.axle_f *= k
+            s.cowl *= k
+            s.roof_f *= k
+            s.axle_r *= 0.92
+            s.back *= 0.84
+            s.half *= 0.95
+            s.roof += 0.03
+            s.tail = 9.0
+        }
+        PEOPLE_CARRIER => {
+            s.long = true
+            glass_in = 0.14
+            roof_in = 0.3
+            lift = 0.04
+            s.cowl += 0.34
+            s.roof_f += 0.2
+            s.roof += 0.3
+            s.tail = 16.0
+            cowl_y += 0.06
+            nose_y += 0.04
+        }
+        SUPERCAR => {
+            s.doors = 1
+            s.cowl += 0.22
+            s.roof_f += 0.12
+            s.roof_r += 0.3
+            s.glass_r = s.back + 0.5
+            s.roof -= 0.2
+            s.half += 0.06
+            s.wheel *= 1.02
+            s.tyre *= 1.4
+            s.sill -= 0.04
+            cowl_y -= 0.08
+            nose_y -= 0.06
+            deck -= 0.04
+        }
+        SUV => {
+            s.long = true
+            glass_in = 0.1
+            roof_in = 0.34
+            lift = 0.16
+            s.roof += 0.34
+            s.half += 0.03
+            s.wheel *= 1.16
+            s.tail = 14.0
+            nose_y += 0.05
+        }
+        CROSSOVER => {
+            s.long = true
+            glass_in = 0.16
+            roof_in = 0.6
+            lift = 0.09
+            s.front *= 0.96
+            s.roof += 0.17
+            s.wheel *= 1.08
+            s.tail = 10.0
+        }
         _ => {}
     }
+    if s.long {
+        deck = cowl_y
+        tail_y = cowl_y - 0.02
+    }
+    s.sill += lift
+    s.waist += lift
+    s.nose_mid += lift * 0.7
+    cowl_y += lift
+    nose_y += lift
+    deck += lift
+    tail_y += lift
     let reach: f32 = match d.front { 0 => 0.86, 1 => 1.0, _ => 1.14 }
     s.front = s.cowl + (s.front - s.cowl) * reach
     s.axle_f = s.cowl + (s.axle_f - s.cowl) * reach
     match d.rear {
         0 => {
-            if d.kind != 2 { s.back = s.glass_r + (s.back - s.glass_r) * 0.62 - 0.04 }
+            if s.long { s.back += 0.14 } else if d.kind != TRUCK { s.back = s.glass_r + (s.back - s.glass_r) * 0.62 - 0.04 }
             if s.axle_r - s.wheel * 1.3 < s.back { s.axle_r = s.back + s.wheel * 1.4 }
         }
         2 => {
-            if d.kind == 1 {
+            if s.long { s.back -= 0.16 } else if s.doors == 1 && d.kind != TRUCK {
                 // Fastback: the roof runs down to the tail.
                 s.glass_r = s.back + 0.42
-            } else if d.kind != 2 && !s.open {
+            } else if d.kind != TRUCK && !s.open {
                 s.roof_r = s.back + 0.42
                 s.glass_r = s.back + 0.14
             }
-            if e == 3 || e == 4 { s.fin = 0.14 }
+            if (e == 3 || e == 4) && !s.long { s.fin = 0.14 }
         }
-        _ => { if e == 3 { s.fin = 0.07 } }
+        _ => { if e == 3 && !s.long { s.fin = 0.07 } }
+    }
+    if s.long {
+        s.glass_r = s.back + glass_in
+        s.roof_r = s.back + roof_in
     }
     if d.mid == 2 { s.roof += 0.12 }
     if d.mid == 0 && winged { s.roof -= 0.12 }
@@ -314,7 +485,7 @@ pub fn car_body(mut m: Mesh, d: Design, fine: bool) {
     let k: u64 = if fine { 48 } else { 16 }
     let bed0 = s.back + 0.09
     let bed1 = s.glass_r - 0.1
-    let truck = s.kind == 2
+    let truck = s.kind == TRUCK
     let seat0 = s.glass_r + 0.12
     let seat1 = s.cowl - 0.12
     m.sheet(n, k, { i, j =>
@@ -401,14 +572,14 @@ fn hoop(s: Shape, h: f32, cap: f32, i: u64, n: u64) -> math.Vec3 {
 fn cabin(mut m: Mesh, s: Shape, fine: bool) {
     let n: u64 = if fine { 128 } else { 32 }
     let rows: [f32; 9] = [0.0, 0.3, 0.34, 0.5, 0.65, 0.8, 0.9, 0.93, 1.0]
-    let closed = s.kind == 2
+    let truck = s.kind == TRUCK
     m.sheet(n, 8, { i, j => hoop(s, rows[j], 0.0, i, n) }, { i, j =>
         // Quarter turns: 0 faces forwards, 0.5 sideways, 1 backwards.
         let u = (i.to_f32() + 0.5) / n.to_f32()
         let q = 1.0 - std.f32.abs(1.0 - u * 2.0)
         let lit = j >= 2 && j < 6
-        let pillar = (q > 0.228 && q < 0.262) || (q > 0.485 && q < 0.515 && s.kind != 1 && !closed)
-        let quarter: f32 = if closed { 0.68 } else if s.era <= 2 { 0.69 } else { 0.72 }
+        let pillar = (q > 0.228 && q < 0.262) || (q > 0.485 && q < 0.515 && s.doors == 2)
+        let quarter: f32 = if s.blind { 0.42 } else if truck { 0.68 } else if s.era <= 2 { 0.69 } else { 0.72 }
         let rear_post = q > quarter && q < 0.785
         let frame = (j == 1 || j == 6) && (s.era == 3 || s.era == 4) && q > 0.27 && q < quarter
         if lit && !pillar && !rear_post { GLASS } else if frame { CHROME } else { PAINT }
@@ -425,7 +596,7 @@ fn cockpit(mut m: Mesh, s: Shape, x0: f32, x1: f32, fine: bool) {
     for z in [a, w] { m.quad(v3(x0, floor, z), v3(x1, floor, z), v3(x1, y + 0.02, z), v3(x0, y + 0.02, z), LEATHER) }
     for x in [x0, x1] { m.quad(v3(x, floor, a), v3(x, floor, w), v3(x, y + 0.02, w), v3(x, y + 0.02, a), LEATHER) }
     let back_rest: f32 = if s.winged { 0.3 } else { 0.18 }
-    let rows: u64 = if s.kind == 1 || x1 - x0 < 1.35 { 1 } else { 2 }
+    let rows: u64 = if s.doors == 1 || x1 - x0 < 1.35 { 1 } else { 2 }
     for r in 0..rows {
         let x = if rows == 1 { mix(x0, x1, 0.3) } else { mix(x0 + 0.12, x1 - 0.62, r.to_f32()) }
         for z in [a * 0.5, w * 0.5] {
@@ -577,7 +748,7 @@ fn trim(mut m: Mesh, s: Shape, fine: bool) {
     // Doors, handles and side trim.
     let ys = s.sill + (if s.winged { 0.06 } else { 0.1 })
     let yw = std.f32.min(top_at(s, 0.0), top_at(s, s.cowl)) - 0.05
-    let doors: u64 = if s.kind == 1 || s.kind == 2 { 1 } else { 2 }
+    let doors = s.doors
     let d0 = s.cowl - (if s.winged { 0.12 } else { 0.18 })
     let d1 = if doors == 1 { std.f32.max(s.roof_r - 0.05, d0 - 1.15) } else { std.f32.max(s.axle_r + s.wheel * 1.05, s.roof_r - 0.1) }
     let mid = mix(d0, d1, 0.54)
@@ -596,7 +767,7 @@ fn trim(mut m: Mesh, s: Shape, fine: bool) {
     }
     if s.era == 5 { seam(mut m, s, s.back * 0.95, s.waist, s.front * 0.95, s.waist, 0.05, 0.014, BLACK) }
     if s.era >= 3 {
-        let mx = s.cowl - (if s.kind == 1 { 0.22 } else { 0.3 })
+        let mx = s.cowl - (if s.kind == ROADSTER { 0.22 } else { 0.3 })
         let my = top_at(s, mx) + 0.05
         for side in [-1.0f32, 1.0] {
             let c = v3(mx, my, side * (half_at(s, mx) + 0.05))

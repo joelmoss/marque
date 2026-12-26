@@ -80,12 +80,45 @@ fn file_of(slot: Option<u64>) -> str { if slot is .Some(i) { "slot-${i + 1}.marq
 
 fn read_game(folder: str, slot: Option<u64>) -> Option<marque.Game> needs { Win, std.sys.Fs } {
     let bytes: Vec<u8> = try { std.sys.Fs.read("$folder${file_of(slot)}")? } catch { _ => return .None }
-    if bytes.len() != std.mem.size_of<marque.Game>() { return .None }
+    if bytes.len() < 4 { return .None }
     let version = bytes[0].to_u32() | (bytes[1].to_u32() << 8) | (bytes[2].to_u32() << 16) | (bytes[3].to_u32() << 24)
+    if version == 7 {
+        let g = marque.Game {}
+        let wide = widened(bytes)
+        if wide.len() != std.mem.size_of<marque.Game>() { return .None }
+        Win.restore(mut g, wide.view_of())
+        g.version = marque.SAVE_VERSION
+        marque.widen(mut g)
+        return .Some(g)
+    }
+    if bytes.len() != std.mem.size_of<marque.Game>() { return .None }
     if version != marque.SAVE_VERSION { return .None }
     let g = marque.Game {}
     Win.restore(mut g, bytes.view_of())
     .Some(g)
+}
+
+/// A version 7 game with room made in each rival for the types added since. It had four: 16 bytes
+/// of design each from byte 56, then 4 bytes each of launch date, then 40 bytes more.
+fn widened(old: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let rival: u64 = 176
+    // The rivals sit before two ledgers, the news and the profit history.
+    let tail: u64 = 408
+    if old.len() < rival * marque.RIVALS + tail { return out }
+    let head = old.len() - tail - rival * marque.RIVALS
+    let more = marque.KINDS - 4
+    for b in old[..head] { out.push(b) }
+    for r in 0..marque.RIVALS {
+        let at = head + r * rival
+        for b in old[at..at + 120] { out.push(b) }
+        for _ in 0..more * 16 { out.push(0) }
+        for b in old[at + 120..at + 136] { out.push(b) }
+        for _ in 0..more * 4 { out.push(0) }
+        for b in old[at + 136..at + rival] { out.push(b) }
+    }
+    for b in old[old.len() - tail..] { out.push(b) }
+    out
 }
 
 /// Writes to one side and then swaps, so a crash never leaves half a game.

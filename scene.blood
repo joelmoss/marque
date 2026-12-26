@@ -52,7 +52,7 @@ pub fn scene_key(g: Game) -> u32 {
     let k: u32 = 2166136261
     k = stir(k, scene.to_u32())
     if scene != MAP {
-        k = stir(k, d.kind.to_u32() + d.front.to_u32() * 8 + d.mid.to_u32() * 64 + d.rear.to_u32() * 512 + d.tech[1].to_u32() * 4096)
+        k = stir(k, d.kind.to_u32() + d.front.to_u32() * 32 + d.mid.to_u32() * 128 + d.rear.to_u32() * 512 + d.tech[1].to_u32() * 4096)
     }
     if scene == CAMPUS {
         k = stir(k, works(g).to_u32())

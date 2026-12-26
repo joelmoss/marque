@@ -327,6 +327,70 @@ test "a car ages as the public expects more" {
     assert quality(d, 0) > quality(d, 240) && quality(d, 240) > quality(d, 480)
 }
 
+test "every buyer wants some type of car, whatever the year" {
+    for turn in 0..LAST_TURN {
+        let all = 0.0
+        for k in 0..KINDS { all += taste(k.to_u8(), year_at(turn)) }
+        assert std.f64.abs(all - 1.0) < 1.0e-9
+    }
+}
+
+test "new types arrive with better bodies" {
+    let g = new_game(3, 1)
+    let before: u64 = 0
+    for body in 0..TOP_LEVEL + 1 {
+        g.draft.tech[1] = body
+        let open: u64 = 0
+        for k in 0..KINDS {
+            g.draft.kind = SALOON
+            let _ = act(mut g, OP_DRAFT, 0, k.to_i32())
+            if g.draft.kind.to_u64() == k { open += 1 }
+        }
+        assert open > before
+        before = open
+    }
+    assert before == KINDS
+    let _ = act(mut g, OP_DRAFT, 0, KINDS.to_i32())
+    assert g.draft.kind.to_u64() < KINDS
+}
+
+test "the first maker of a type has its buyers to itself until rivals follow" {
+    let g = new_game(7, 1)
+    // Rivals reach streamlined bodies in the late 1930s, and none jumps straight to a compact.
+    let first = false
+    let told = false
+    while g.turn < 600 {
+        g.cash = 1.0e12
+        for r in 0..STARTERS { g.rivals[r].cash = 1.0e12 }
+        end_month(mut g)
+        let makers: u64 = 0
+        for r in g.rivals {
+            if r.makes(COMPACT.to_u64()) { makers += 1; assert r.tech[1] >= 2.0 }
+        }
+        if g.turn == 240 { assert makers == 0 }
+        if makers > 0 { first = true }
+        for n in g.news { if n.code == NEWS_RIVAL_TYPE && n.b == COMPACT { told = true } }
+    }
+    assert first && told
+}
+
+test "every type has a sound shape with every body it can have" {
+    for k in 0..KINDS {
+        for body in KIND_BODY[k]..TOP_LEVEL + 1 {
+            for look in 0..27u8 {
+                let d = Design { kind: k.to_u8(), front: look % 3, mid: look / 3 % 3, rear: look / 9, tech: [0, body, 0, 0, 0, 0] }
+                let s = shape_of(d)
+                for i in 1..s.tops.len() { assert s.tops[i] > s.tops[i - 1] }
+                assert s.roof_f > s.roof_r && s.cowl > s.glass_r && s.roof > top_at(s, s.cowl) + 0.15
+                // Without mudguards, the wheels fit under the bodywork.
+                if s.winged { continue }
+                assert s.axle_f + s.wheel * 0.5 < s.front && s.axle_r - s.wheel * 0.5 > s.back
+                assert arch(s, s.axle_f) < top_at(s, s.axle_f) && arch(s, s.axle_r) < top_at(s, s.axle_r)
+            }
+        }
+    }
+}
+
 test "fuel shortages favour the thrifty car" {
     let thrifty = Design { kind: 3, tech: [6, 5, 5, 5, 5, 3] }
     let before: u32 = 780

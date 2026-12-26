@@ -10,7 +10,15 @@ pub const TECH: [[str; 8]; 6] = [
     ["Oil lamps", "Electric lamps", "Safety glass", "Padded dash", "Seat belts", "Crumple zones", "Airbags", "Curtain airbags"],
     ["Bench seat", "Electric starter", "Heater", "Radio", "Air conditioning", "Power windows", "Leather and CD", "Satellite navigation"],
 ]
-pub const KIND: [str; 4] = ["Saloon", "Roadster", "Truck", "Compact"]
+pub const KIND: [str; 16] = [
+    "Saloon", "Roadster", "Truck", "Compact", "Coupe", "Estate", "Limousine", "Van",
+    "Off-roader", "City car", "Muscle car", "Hatchback", "People carrier", "Supercar", "SUV", "Crossover",
+]
+/// The same in the middle of a sentence. Each takes an "s" for more than one.
+const KIND_WORD: [str; 16] = [
+    "saloon", "roadster", "truck", "compact", "coupe", "estate", "limousine", "van",
+    "off-roader", "city car", "muscle car", "hatchback", "people carrier", "supercar", "SUV", "crossover",
+]
 pub const FRONT: [str; 3] = ["Short nose", "Classic", "Long nose"]
 pub const MID: [str; 3] = ["Open top", "Closed", "Tall cabin"]
 pub const REAR: [str; 3] = ["Cut tail", "Classic", "Long tail"]
@@ -92,18 +100,19 @@ pub fn percent(x: f64) -> str { "${(x * 100.0 + 0.5).to_u64()}%" }
 
 pub fn news_text(g: Game, n: News) -> str {
     match n.code {
-        1 => "The laboratory has it: ${TECH[n.a][n.b]}. Fit it to your next design."
-        2 => "${TECH[n.a][n.b]} is now common knowledge. Anyone can fit it."
+        1 => "The laboratory has it: ${TECH[n.a][n.b]}. ${if n.a == 1 { "It makes ${new_kinds(n.b)} possible." } else { "Fit it to your next design." }}"
+        2 => "${TECH[n.a][n.b]} is now common knowledge. ${if n.a == 1 { "It makes ${new_kinds(n.b)} possible." } else { "Anyone can fit it." }}"
         3 => "Your assemblers have walked out over pay. Nothing will be built until wages reach the going rate."
         4 => "The strike is over and the lines are moving."
         5 => "${model_name(g.models[n.a])} recalled. A fault that a test drive would have found has cost you money and good name."
         6 => "${model_name(g.models[n.a])} sold out. Buyers left empty handed."
-        7 => "${RIVAL[n.a]} unveils a new ${kind_word(n.b)}."
+        7 => "${RIVAL[n.a]} unveils a new ${KIND_WORD[n.b]}."
         8 => if n.a == 0 { "The bank has called in its money." } else { "You are out of cash. The bank will wait ${n.a} more ${plural(n.a.to_u64(), "month", "months")}." }
         9 => "Critics call ${model_name(g.models[n.a])} dated. Time for a new design."
         10 => "${model_name(g.models[n.a])} now costs more to build than you charge for it. Raise the price or cut its cost."
         11 => "${RIVAL[n.a]} has gone bankrupt. Its showrooms close and its buyers are looking for another car."
         12 => "${CHANCE[n.b]}. Meet ${RIVAL[n.a]}, from ${PLACE[HOME[n.a]]}."
+        13 => "${RIVAL[n.a]} unveils its first ${KIND_WORD[n.b]}."
         20 => "War in Europe. Orders from the continent collapse."
         21 => "America enters the war. Fewer cars, more trucks."
         22 => "The war is over. Buyers return."
@@ -127,8 +136,20 @@ pub fn news_text(g: Game, n: News) -> str {
 }
 
 /// News that should stop the calendar when months are running by themselves.
-pub fn is_big(n: News) -> bool { n.code != NEWS_RIVAL_MODEL && n.code != NEWS_SOLD_OUT && n.code != NEWS_STRIKE_OVER && n.code < 33 }
+pub fn is_big(n: News) -> bool { n.code != NEWS_RIVAL_MODEL && n.code != NEWS_RIVAL_TYPE && n.code != NEWS_SOLD_OUT && n.code != NEWS_STRIKE_OVER && n.code < 33 }
 
-fn kind_word(k: u8) -> str { match k { 0 => "saloon", 1 => "roadster", 2 => "truck", _ => "compact" } }
+/// The types a body technology makes possible: "compacts and off-roaders".
+pub fn new_kinds(body: u8) -> str {
+    let left: u64 = 0
+    for need in KIND_BODY { if need == body { left += 1 } }
+    let out = ""
+    for k in 0..KINDS {
+        if KIND_BODY[k] != body { continue }
+        left -= 1
+        out.push(KIND_WORD[k])
+        out.push(if left == 0 { "s" } else if left == 1 { "s and " } else { "s, " })
+    }
+    out
+}
 
 pub fn plural(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } else { many.clone() } }

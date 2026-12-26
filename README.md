@@ -2,7 +2,8 @@
 
 A car company game in the spirit of *Detroit* (Impressions, 1994), written in [Blood](https://blood-lang.org).
 Start in January 1908 with a brick shed and $60,000. Design cars, test them, price them, build them and sell them
-around the world for a hundred years. You start with three rivals. Any of them can go bankrupt, and booms, new
+around the world for a hundred years. Better bodies bring new types of car, from three in 1908 to sixteen by the
+2000s. You start with three rivals. Any of them can go bankrupt, and booms, new
 technology and fuel shortages bring in new makers.
 
 This is a first playable prototype.
@@ -42,7 +43,7 @@ A gamepad works too: the left and right shoulder buttons change department, the 
 | File | Holds |
 |---|---|
 | `game.blood` | State, market, research, rivals and the monthly turn |
-| `car.blood` | One parametric car body, from 1908 tourer to 2000s saloon |
+| `car.blood` | One parametric car body, from 1908 tourer to 2000s crossover |
 | `scene.blood` | The works, studio, test road and map, with their cameras |
 | `mesh.blood` | Triangle building |
 | `ui.blood`, `words.blood` | Every screen, and the names and headlines |

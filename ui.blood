@@ -83,7 +83,7 @@ pub fn act(mut g: Game, op: u32, a: i32, b: i32) -> u32 {
 
 fn set_draft(mut g: Game, part: i32, v: u8) {
     match part {
-        0 => if v < 4 && kind_open(v, g.draft.tech[1]) { g.draft.kind = v }
+        0 => if kind_open(v, g.draft.tech[1]) { g.draft.kind = v }
         1 => if v < 3 { g.draft.front = v }
         2 => if v < 3 { g.draft.mid = v }
         3 => if v < 3 { g.draft.rear = v }
@@ -386,8 +386,20 @@ fn design_panel(mut p: Page, g: Game) {
     let y = g.year()
     let d = g.draft
     p.heading("Drawing board")
-    choice(mut p, "Type", OP_DRAFT, 0, KIND, d.kind, { k => kind_open(k, d.tech[1]) })
-    if !kind_open(3, d.tech[1]) { p.note("Compacts become possible with a streamlined steel body.") }
+    p.add(.Pick { legend: "Type" })
+    for k in 0..KINDS {
+        if kind_open(k.to_u8(), d.tech[1]) { p.add(.PickOne { label: KIND[k].clone(), deed: Deed { op: OP_DRAFT, a: 0, b: k.to_i32() }, picked: k == d.kind.to_u64(), on: true }) }
+    }
+    p.add(.PickEnd)
+    let makers: u64 = 0
+    for r in g.rivals { if r.makes(d.kind.to_u64()) { makers += 1 } }
+    let want = taste(d.kind, y)
+    p.note("${if want < 0.005 { "Hardly any" } else { "About ${percent(want)} of" }} buyers want this type. ${if makers == 0 { "No rival makes one yet." } else { "$makers ${plural(makers, "rival makes", "rivals make")} one." }}")
+    if d.tech[1] < TOP_LEVEL {
+        let next = d.tech[1] + 1
+        let body = TECH[1][next]
+        p.note(if next <= g.tech[1] { "Fit $body below to make ${new_kinds(next)} possible." } else { "The laboratory can make ${new_kinds(next)} possible with $body." })
+    }
     choice(mut p, "Front", OP_DRAFT, 1, FRONT, d.front, { _ => true })
     choice(mut p, "Cabin", OP_DRAFT, 2, MID, d.mid, { _ => true })
     choice(mut p, "Rear", OP_DRAFT, 3, REAR, d.rear, { _ => true })
@@ -411,7 +423,7 @@ fn design_panel(mut p: Page, g: Game) {
     p.open(.Facts)
     p.fact("Parts per car", money(material(d, y)))
     p.fact("Labour per car", money(labour(d, y)))
-    p.fact("Usual price for a ${kind_word(d.kind)}", money(usual_price(d.kind, y)))
+    p.fact("Usual price for this type", money(usual_price(d.kind, y)))
     p.close(.Facts)
     let room = free_slot(g).is_some()
     p.button(.Main, OP_BUILD, 0, 0, room && g.cash >= cost, if !room { "Retire a model first" } else if g.cash < cost { "Prototype needs ${money(cost)}" } else { "Build prototype, ${money(cost)}" })
@@ -468,7 +480,7 @@ fn test_panel(mut p: Page, g: Game) {
     p.open(.Facts)
     p.fact("Costs you to build", money(unit))
     p.fact("Left per car", money(m.price - unit))
-    p.fact("Usual price for a ${kind_word(m.design.kind)}", money(usual))
+    p.fact("Usual price for this type", money(usual))
     if m.stage == ON_SALE {
         p.fact("Sold last month", whole(m.sold))
         p.fact("In stock", whole(m.stock))

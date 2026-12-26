@@ -146,6 +146,41 @@ test "a saved game carries on exactly where it stopped" {
     }
 }
 
+test "a game saved when there were four types of car still loads" {
+    provide { std.sys.Host, Win } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path()}/"
+        let g = going()
+        g.turn = 700
+        g.history[23] = 1234.0
+        g.rivals[1].tech[1] = 4.2
+        g.rivals[1].models[3].front = 2
+        g.rivals[8].closed = 77
+        assert write_game(folder, .Some(0), g)
+        // Take out what version 8 added to each rival.
+        let new = std.sys.Fs.read("${folder}slot-1.marque")?
+        let size = std.mem.size_of<marque.Rival>()
+        let head = new.len() - 408 - size * marque.RIVALS
+        let old: Vec<u8> = []
+        for i in 0..new.len() {
+            let at = if i >= head && i < new.len() - 408 { (i - head) % size } else { 0 }
+            if (at >= 120 && at < 312) || (at >= 328 && at < 376) { continue }
+            old.push(new[i])
+        }
+        old[0] = 7
+        assert old.len() == 3016
+        std.sys.Fs.write("${folder}slot-1.marque", old)?
+        let .Some(back) = read_game(folder, .Some(0)) else { assert false; return }
+        assert back.version == marque.SAVE_VERSION && back.turn == 700 && back.cash == g.cash && back.history[23] == 1234.0
+        assert back.rivals[1].cash == g.rivals[1].cash && back.rivals[1].models[3].front == 2 && back.rivals[8].closed == 77
+        // A rival with the bodies for it already makes the newer types.
+        assert back.rivals[1].makes(marque.MUSCLE_CAR.to_u64()) && !back.rivals[1].makes(marque.HATCHBACK.to_u64())
+        marque.end_month(mut back)
+        assert back.turn == 701
+    }
+}
+
 test "a game that cannot be saved is not thrown away without a warning" {
     provide { std.sys.Host, Gpu, Win } {
         let dir = std.test.TempDir.new()?

@@ -4,7 +4,7 @@ namespace marque
 
 pub const LANDS: u64 = 8
 pub const FIELDS: u64 = 6
-pub const KINDS: u64 = 4
+pub const KINDS: u64 = 16
 pub const SLOTS: u64 = 6
 pub const MEDIA: u64 = 5
 /// Every other maker in the world: `STARTERS` trade in 1908 and the rest may start later.
@@ -21,7 +21,25 @@ pub const PAYOUT: f64 = 0.05
 /// First year of dividends. Until then the owners let a young company keep what it earns.
 pub const PAYOUT_FROM: f64 = 1920.0
 /// Bumped whenever `Game` changes shape, so an old save is refused instead of misread.
-pub const SAVE_VERSION: u32 = 7
+pub const SAVE_VERSION: u32 = 8
+
+/// Body types. Saved games hold these numbers, so new ones go on the end.
+pub const SALOON: u8 = 0
+pub const ROADSTER: u8 = 1
+pub const TRUCK: u8 = 2
+pub const COMPACT: u8 = 3
+pub const COUPE: u8 = 4
+pub const ESTATE: u8 = 5
+pub const LIMOUSINE: u8 = 6
+pub const VAN: u8 = 7
+pub const OFF_ROADER: u8 = 8
+pub const CITY_CAR: u8 = 9
+pub const MUSCLE_CAR: u8 = 10
+pub const HATCHBACK: u8 = 11
+pub const PEOPLE_CARRIER: u8 = 12
+pub const SUPERCAR: u8 = 13
+pub const SUV: u8 = 14
+pub const CROSSOVER: u8 = 15
 
 /// What the player chooses on the drawing board. `tech` is a level per research field.
 @repr(C) @derive(Copy, Eq)
@@ -82,8 +100,9 @@ pub struct Rival {
     /// The turn it started; 0 for the makers already trading in 1908.
     pub opened: u32 = 0
     pub tech: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    pub models: [Design; 4] = [Design {}, Design {}, Design {}, Design {}]
-    pub launched: [u32; 4] = [0, 0, 0, 0]
+    /// Its car of each body type. One it does not make yet has a body too old for the type.
+    pub models: [Design; 16] = [Design {}; 16]
+    pub launched: [u32; 16] = [0; 16]
     pub cash: f64 = 60000.0
     pub sold: f64 = 0.0
     pub sales: f64 = 0.0
@@ -254,11 +273,23 @@ pub const SAFETY: u64 = 5
 pub const COMFORT: u64 = 6
 
 /// How each body type shifts a rating, in technology levels.
-const KIND_SHIFT: [[f64; 7]; 4] = [
+const KIND_SHIFT: [[f64; 7]; 16] = [
     [0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.3],
     [0.9, 0.3, 0.9, -1.6, -0.3, -0.4, 0.0],
     [-0.8, -0.3, -0.2, 1.6, -0.5, 0.0, -0.8],
     [0.3, 0.2, -0.6, -0.6, 1.2, -0.3, -0.5],
+    [0.4, 0.1, 0.5, -1.0, 0.1, -0.1, 0.4],
+    [-0.2, -0.1, -0.2, 1.3, -0.2, 0.1, 0.1],
+    [-0.6, -0.1, 0.0, 0.9, -1.0, 0.2, 1.3],
+    [-0.9, -0.4, -0.5, 1.6, -0.3, -0.2, -0.9],
+    [0.7, -0.2, -0.3, 0.6, -0.8, 0.1, -0.8],
+    [0.5, 0.1, -1.1, -1.3, 1.4, -0.6, -0.7],
+    [-0.4, -0.3, 1.4, -0.6, -1.2, -0.4, 0.1],
+    [0.3, 0.1, -0.1, 0.5, 0.7, -0.1, -0.2],
+    [-0.6, -0.2, -0.4, 1.6, -0.3, 0.2, 0.4],
+    [0.9, 0.4, 1.0, -2.0, -1.8, -0.5, -0.3],
+    [-0.5, -0.3, 0.0, 1.0, -1.0, 0.3, 0.7],
+    [0.1, 0.0, -0.1, 0.7, 0.0, 0.2, 0.3],
 ]
 const FRONT_SHIFT: [[f64; 7]; 3] = [
     [0.1, 0.1, -0.4, 0.2, 0.3, -0.2, 0.0],
@@ -275,13 +306,47 @@ const REAR_SHIFT: [[f64; 7]; 3] = [
     [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     [-0.2, -0.1, -0.1, 0.7, -0.2, 0.1, 0.0],
 ]
-const MATTERS: [[f64; 7]; 4] = [
+/// How much each rating counts with the buyers of each body type.
+const MATTERS: [[f64; 7]; 16] = [
     [0.8, 0.8, 1.2, 2.0, 1.4, 0.5, 1.4],
     [2.2, 0.9, 3.0, 0.1, 0.3, 0.4, 1.1],
     [0.7, 0.8, 1.6, 4.0, 1.4, 0.3, 0.1],
     [0.8, 0.8, 0.7, 1.4, 4.0, 0.6, 0.4],
+    [1.4, 0.8, 2.0, 0.4, 0.9, 0.5, 2.0],
+    [0.7, 0.8, 0.9, 3.4, 1.3, 0.9, 1.0],
+    [0.4, 0.7, 1.2, 2.0, 0.1, 0.8, 4.0],
+    [0.5, 0.8, 0.7, 4.5, 2.0, 0.4, 0.2],
+    [3.0, 0.8, 1.0, 2.0, 0.6, 0.7, 0.3],
+    [1.2, 0.7, 0.2, 0.7, 4.5, 0.6, 0.3],
+    [0.8, 0.6, 4.5, 0.3, 0.2, 0.4, 1.0],
+    [1.2, 0.8, 1.0, 2.2, 2.6, 0.8, 0.6],
+    [0.4, 0.8, 0.5, 4.0, 1.2, 1.6, 1.4],
+    [2.8, 1.6, 4.5, 0.0, 0.0, 0.3, 0.7],
+    [0.6, 0.8, 1.2, 2.6, 0.5, 1.8, 2.0],
+    [1.0, 0.8, 0.9, 2.2, 1.6, 1.4, 1.4],
 ]
-const KIND_COST: [f64; 4] = [1.0, 1.15, 1.1, 0.72]
+const KIND_COST: [f64; 16] = [1.0, 1.15, 1.1, 0.72, 1.08, 1.1, 2.2, 1.05, 1.2, 0.55, 1.2, 0.8, 1.2, 5.0, 1.35, 1.1]
+/// The body technology each type needs.
+pub const KIND_BODY: [u8; 16] = [0, 0, 0, 2, 1, 1, 1, 1, 2, 3, 4, 5, 5, 5, 6, 7]
+/// Out of every hundred buyers, how many want each type, in the years of `YEARS`.
+const TASTE: [[f64; 12]; 16] = [
+    [60.0, 60.0, 60.0, 52.0, 50.0, 46.0, 40.0, 37.0, 35.0, 31.0, 29.0, 27.0],
+    [14.0, 14.0, 14.0, 9.0, 6.0, 6.0, 6.0, 5.0, 3.0, 3.0, 3.0, 3.0],
+    [26.0, 26.0, 26.0, 18.0, 18.0, 18.0, 15.0, 14.0, 13.0, 13.0, 12.0, 11.0],
+    [0.0, 0.0, 0.0, 0.0, 4.0, 8.0, 11.0, 13.0, 10.0, 6.0, 5.0, 4.0],
+    [0.0, 0.0, 0.0, 8.0, 8.0, 6.0, 6.0, 6.0, 5.0, 5.0, 3.0, 3.0],
+    [0.0, 0.0, 0.0, 3.0, 4.0, 6.0, 9.0, 9.0, 6.0, 5.0, 4.0, 4.0],
+    [0.0, 0.0, 0.0, 4.0, 3.0, 2.0, 2.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    [0.0, 0.0, 0.0, 6.0, 7.0, 7.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 6.0, 4.0, 3.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 3.0, 2.0, 2.0, 3.0, 4.0, 5.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 1.0, 1.0, 1.0, 1.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 14.0, 14.0, 12.0, 12.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 7.0, 5.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 8.0, 10.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0],
+]
 
 /// The years each colour in `PAINTS` is offered. Early paint came in dark shades or none; quick
 /// lacquer opened up the palette, and later colours came and went with fashion.
@@ -373,8 +438,14 @@ pub fn style(d: Design, y: f64) -> f64 {
     std.f64.clamp(s, -2.5, 2.5)
 }
 
-/// Compacts arrive with streamlined bodies.
-pub fn kind_open(kind: u8, body: u8) -> bool { kind != 3 || body >= 2 }
+/// Better bodies make new types possible.
+pub fn kind_open(kind: u8, body: u8) -> bool { kind.to_u64() < KINDS && body >= KIND_BODY[kind] }
+
+/// Whether a maker has a car of this type.
+pub fn Rival.makes(r: Rival, kind: u64) -> bool { r.stage == TRADING && kind_open(kind.to_u8(), r.models[kind].tech[1]) }
+
+/// The part of all buyers who want this type.
+pub fn taste(kind: u8, y: f64) -> f64 { curve(TASTE[kind], y) / 100.0 }
 
 /// Seven ratings from 2 to 99. 50 is what buyers expect this year, so a good car ages.
 pub fn ratings(d: Design, y: f64) -> [f64; 7] {
@@ -489,15 +560,8 @@ pub fn appetite(turn: u32, land: u64, kind: u8) -> f64 {
     let y = year_at(turn)
     let century = (y - 1908.0) / 100.0
     let size = SIZE_THEN[land] + (SIZE_NOW[land] - SIZE_THEN[land]) * century
-    let compact = 0.24 * ramp(y, 1932.0, 1972.0)
-    let share = match kind {
-        0 => 0.6 - compact * 0.7
-        1 => 0.14
-        2 => 0.26 - compact * 0.3
-        _ => compact
-    }
     let season = 1.0 + 0.1 * std.f64.sin((turn % 12).to_f64() / 12.0 * std.f64.TAU - 1.0)
-    curve(DEMAND, y) * size * share * season * climate(turn, land)
+    curve(DEMAND, y) * size * taste(kind, y) * season * climate(turn, land)
 }
 
 /// Fraction of buyers with a showroom in reach.
@@ -580,6 +644,8 @@ pub const NEWS_DATED: u8 = 9
 pub const NEWS_LOSS: u8 = 10
 pub const NEWS_RIVAL_BUST: u8 = 11
 pub const NEWS_NEWCOMER: u8 = 12
+/// A rival's first car of a type.
+pub const NEWS_RIVAL_TYPE: u8 = 13
 
 /// Turning points, by the first month they apply to.
 const HISTORY: [(u32, u8); 19] = [
@@ -813,7 +879,8 @@ fn produce(mut g: Game, mut book: Ledger, y: f64) {
 fn sell(mut g: Game, mut book: Ledger, y: f64) {
     let want: [[f64; 8]; 6] = [[0.0; 8]; 6]
     let q: [f64; 6] = [0.0; 6]
-    let rq: [[f64; 4]; 9] = [[0.0; 4]; 9]
+    // Stays at 0 for a type the rival does not make.
+    let rq: [[f64; 16]; 9] = [[0.0; 16]; 9]
     for m in 0..SLOTS {
         g.models[m].wanted = 0.0
         g.models[m].sold = 0.0
@@ -823,7 +890,7 @@ fn sell(mut g: Game, mut book: Ledger, y: f64) {
         g.rivals[r].sold = 0.0
         g.rivals[r].sales = 0.0
         if g.rivals[r].stage != TRADING { continue }
-        for k in 0..KINDS { rq[r][k] = quality(g.rivals[r].models[k], g.turn) }
+        for k in 0..KINDS { if g.rivals[r].makes(k) { rq[r][k] = quality(g.rivals[r].models[k], g.turn) } }
     }
     let world = 0.0
     let mine = 0.0
@@ -844,7 +911,7 @@ fn sell(mut g: Game, mut book: Ledger, y: f64) {
             }
             let rp: [f64; 9] = [0.0; 9]
             for r in 0..RIVALS {
-                if g.lands[l].rivals[r] == 0 { continue }
+                if g.lands[l].rivals[r] == 0 || rq[r][k] == 0.0 { continue }
                 rp[r] = pull(rq[r][k], usual * RIVAL_PRICE[r], usual, RIVAL_FAME[r], coverage(g.lands[l].rivals[r]))
                 sum += rp[r]
             }
@@ -954,6 +1021,17 @@ fn restyle(mut g: Game, r: u64, k: u64) {
     g.rivals[r].launched[k] = g.turn
 }
 
+/// Gives the rivals of a game saved when there were four types a range to match their technology.
+pub fn widen(mut g: Game) {
+    for r in 0..RIVALS {
+        for k in 4..KINDS {
+            g.rivals[r].models[k] = Design { kind: k.to_u8() }
+            g.rivals[r].launched[k] = 0
+            if g.rivals[r].stage == TRADING && kind_open(k.to_u8(), g.rivals[r].tech[1].to_u8()) { restyle(mut g, r, k) }
+        }
+    }
+}
+
 /// Buyers in the world against an ordinary year: 1 is normal, less is a slump or a war.
 fn mood(turn: u32) -> f64 {
     let century = (year_at(turn) - 1908.0) / 100.0
@@ -1009,7 +1087,7 @@ fn welcome(mut g: Game, y: f64) {
     if who == RIVALS { return }
     g.rivals[who] = Rival { stage: TRADING, opened: g.turn, cash: office_price(6, y) * 12.0 }
     for f in 0..FIELDS { g.rivals[who].tech[f] = rival_aim(g, who, f, y) }
-    for k in 0..KINDS { restyle(mut g, who, k) }
+    for k in 0..KINDS { if kind_open(k.to_u8(), g.rivals[who].tech[1].to_u8()) { restyle(mut g, who, k) } }
     g.lands[0].rivals[who] = 2
     g.lands[HOME[who]].rivals[who] = 6
     headline(mut g, NEWS_NEWCOMER, who.to_u8(), cause.to_u8())
@@ -1030,14 +1108,20 @@ fn compete(mut g: Game, y: f64) {
         rival_books(mut g, r, y)
         if g.rivals[r].stage != TRADING { continue }
         for k in 0..KINDS {
+            if !kind_open(k.to_u8(), g.rivals[r].tech[1].to_u8()) { continue }
             let age = g.turn - g.rivals[r].launched[k]
             if age < 30 || roll(mut g) > 0.06 { continue }
             // Skip a relaunch that would change nothing.
             let better = false
             for f in 0..FIELDS { if g.rivals[r].tech[f].to_u8() != g.rivals[r].models[k].tech[f] { better = true } }
             if !better { continue }
+            let first = !g.rivals[r].makes(k)
             restyle(mut g, r, k)
-            if kind_open(k.to_u8(), g.rivals[r].models[k].tech[1]) { headline(mut g, NEWS_RIVAL_MODEL, r.to_u8(), k.to_u8()) }
+            // With so many types, only a car that competes with one of the player's is news.
+            let against = false
+            for m in g.models { if m.stage == ON_SALE && m.design.kind.to_u64() == k { against = true } }
+            if first { headline(mut g, NEWS_RIVAL_TYPE, r.to_u8(), k.to_u8()) }
+            else if against { headline(mut g, NEWS_RIVAL_MODEL, r.to_u8(), k.to_u8()) }
         }
         let young = g.rivals[r].opened > 0 && g.turn < g.rivals[r].opened + PUSH
         if roll(mut g) < if young { 0.35 } else { 0.09 } {
