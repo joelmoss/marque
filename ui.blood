@@ -370,12 +370,13 @@ fn standings(mut h: str, g: Game) {
     h.push("<h2>Cars sold last month</h2><table class='rank'><tbody>")
     h.push("<tr class='me'><th scope='row'>${firm_name(g)}</th><td>${whole(mine)}</td><td><meter min='0' max='100' value='${(mine / all * 100.0).to_i64()}' aria-label='Share of sales'></meter></td></tr>")
     for i in 0..RIVALS {
-        if g.rivals[i].closed > 0 {
-            h.push("<tr><th scope='row'>${RIVAL[g.rivals[i].firm]}</th><td colspan='2'>Bankrupt, ${date(g.rivals[i].closed)}</td></tr>")
+        if g.rivals[i].stage == WAITING { continue }
+        if g.rivals[i].stage == BANKRUPT {
+            h.push("<tr><th scope='row'>${RIVAL[i]}</th><td colspan='2'>Bankrupt, ${date(g.rivals[i].closed)}</td></tr>")
             continue
         }
         let n = g.rivals[i].sold
-        h.push("<tr><th scope='row'>${RIVAL[g.rivals[i].firm]}</th><td>${whole(n)}</td><td><meter min='0' max='100' value='${(n / all * 100.0).to_i64()}' aria-label='Share of sales'></meter></td></tr>")
+        h.push("<tr><th scope='row'>${RIVAL[i]}</th><td>${whole(n)}</td><td><meter min='0' max='100' value='${(n / all * 100.0).to_i64()}' aria-label='Share of sales'></meter></td></tr>")
     }
     h.push("</tbody></table>")
 }

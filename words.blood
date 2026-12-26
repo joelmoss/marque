@@ -17,6 +17,8 @@ pub const REAR: [str; 3] = ["Cut tail", "Classic", "Long tail"]
 pub const RATING: [str; 7] = ["Handling", "Braking", "Acceleration", "Capacity", "Economy", "Safety", "Comfort"]
 pub const PLACE: [str; 8] = ["Eastern US", "Western US", "Latin America", "Western Europe", "Russia and the East", "Africa and Middle East", "South Asia", "East Asia and Pacific"]
 pub const RIVAL: [str; 9] = ["Halloran", "Crown and Pike", "Aurelia", "Norland", "Kestrel", "Vetturi", "Kitano", "Hanyul", "Suraj"]
+/// Why a new maker starts now, in the order of `BOOM` to `ROOM`.
+const CHANCE: [str; 4] = ["Car sales are climbing and a new maker wants a share", "New technology lets a new maker into the trade", "Dear fuel gives a new maker its chance", "A new maker sees room in the trade"]
 pub const MEDIUM: [str; 5] = ["Newspapers", "Billboards", "Magazines", "Radio", "Television"]
 pub const MONTH: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 pub const PAINTS: [str; 8] = ["Black", "Cherry", "Bottle green", "Royal blue", "Cream", "Claret", "Silver", "Mustard"]
@@ -92,7 +94,7 @@ pub fn news_text(g: Game, n: News) -> str {
         9 => "Critics call ${model_name(g.models[n.a])} dated. Time for a new design."
         10 => "${model_name(g.models[n.a])} now costs more to build than you charge for it. Raise the price or cut its cost."
         11 => "${RIVAL[n.a]} has gone bankrupt. Its showrooms close and its buyers are looking for another car."
-        12 => "A new maker, ${RIVAL[n.a]}, starts selling cars. Home market: ${PLACE[n.b]}."
+        12 => "${CHANCE[n.b]}. Meet ${RIVAL[n.a]}, from ${PLACE[HOME[n.a]]}."
         20 => "War in Europe. Orders from the continent collapse."
         21 => "America enters the war. Fewer cars, more trucks."
         22 => "The war is over. Buyers return."

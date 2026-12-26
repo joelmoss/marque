@@ -7,7 +7,9 @@ pub const FIELDS: u64 = 6
 pub const KINDS: u64 = 4
 pub const SLOTS: u64 = 6
 pub const MEDIA: u64 = 5
-pub const RIVALS: u64 = 3
+/// Every other maker in the world: `STARTERS` trade in 1908 and the rest may start later.
+pub const RIVALS: u64 = 9
+pub const STARTERS: u64 = 3
 pub const TOP_LEVEL: u8 = 7
 pub const MAX_OFFICES: u8 = 20
 pub const MAX_FACTORY: u8 = 5
@@ -19,7 +21,7 @@ pub const PAYOUT: f64 = 0.05
 /// First year of dividends. Until then the owners let a young company keep what it earns.
 pub const PAYOUT_FROM: f64 = 1920.0
 /// Bumped whenever `Game` changes shape, so an old save is refused instead of misread.
-pub const SAVE_VERSION: u32 = 4
+pub const SAVE_VERSION: u32 = 5
 
 /// What the player chooses on the drawing board. `tech` is a level per research field.
 @repr(C) @derive(Copy, Eq)
@@ -57,7 +59,7 @@ pub struct Land {
     pub offices: u8 = 0
     /// Model slot plus one; 0 means the line is idle.
     pub line: u8 = 0
-    pub rivals: [u8; 3] = [0, 0, 0]
+    pub rivals: [u8; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0]
     pub workers: u32 = 0
     /// Percent added to list price here.
     pub markup: i32 = 0
@@ -66,10 +68,13 @@ pub struct Land {
     pub share: f64 = 0.0
 }
 
+pub const WAITING: u8 = 0
+pub const TRADING: u8 = 1
+pub const BANKRUPT: u8 = 2
+
 @repr(C) @derive(Copy)
 pub struct Rival {
-    /// Which maker holds this place; indexes `RIVAL` and the other tables of makers.
-    pub firm: u8 = 0
+    pub stage: u8 = 0
     /// The turn it started; 0 for the makers already trading in 1908.
     pub opened: u32 = 0
     pub tech: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
@@ -81,7 +86,7 @@ pub struct Rival {
     /// Monthly sales the firm is staffed for. Quick to grow, slow to cut.
     pub size: f64 = 0.0
     pub red: u8 = 0
-    /// The turn it went under; 0 while it trades.
+    /// The turn it went under.
     pub closed: u32 = 0
 }
 
@@ -136,10 +141,6 @@ pub struct Game {
     pub slot: u8 = 0
     pub serials: u16 = 0
     pub notice: u8 = 0
-    /// Makers that have had their turn: the first three, then newcomers in order.
-    pub firms: u8 = 3
-    /// When the last newcomer arrived.
-    pub newest: u32 = 0
     pub name: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     pub cash: f64 = 0.0
     pub loan: f64 = 0.0
@@ -156,7 +157,7 @@ pub struct Game {
     pub media: [u8; 5] = [0, 0, 0, 0, 0]
     pub models: [Model; 6] = [Model {}, Model {}, Model {}, Model {}, Model {}, Model {}]
     pub lands: [Land; 8] = [Land {}, Land {}, Land {}, Land {}, Land {}, Land {}, Land {}, Land {}]
-    pub rivals: [Rival; 3] = [Rival {}, Rival {}, Rival {}]
+    pub rivals: [Rival; 9] = [Rival {}, Rival {}, Rival {}, Rival {}, Rival {}, Rival {}, Rival {}, Rival {}, Rival {}]
     pub last: Ledger = Ledger {}
     pub now: Ledger = Ledger {}
     pub news: [News; 6] = [News {}, News {}, News {}, News {}, News {}, News {}]
@@ -410,16 +411,16 @@ pub fn pull(q: f64, price: f64, usual: f64, fame: f64, cover: f64) -> f64 {
 }
 
 const STAY_HOME: f64 = 1.5
-/// Three makers trade in 1908. The rest arrive later, when there is room.
-pub const FIRMS: u64 = 9
 const RIVAL_FAME: [f64; 9] = [0.35, 0.5, 0.25, 0.3, 0.3, 0.45, 0.35, 0.25, 0.2]
 const RIVAL_PRICE: [f64; 9] = [0.92, 1.12, 1.0, 1.05, 0.95, 1.1, 0.88, 0.86, 0.82]
-/// The first year each maker could start, and its home territory.
-const STARTS: [f64; 9] = [1908.0, 1908.0, 1908.0, 1926.0, 1937.0, 1949.0, 1961.0, 1975.0, 1990.0]
-const HOME: [u8; 9] = [0, 0, 0, 3, 1, 3, 7, 7, 6]
-/// Months a failed maker's place stays empty at least, and the least time between two newcomers.
-pub const VACANT: u32 = 36
-pub const APART: u32 = 60
+pub const HOME: [u8; 9] = [0, 0, 0, 3, 1, 3, 7, 7, 6]
+/// What brings a new maker into the trade.
+pub const BOOM: u64 = 0
+pub const INVENTION: u64 = 1
+pub const FUEL: u64 = 2
+pub const ROOM: u64 = 3
+/// The change that suits each maker best.
+const CALLING: [u64; 9] = [0, 0, 0, INVENTION, BOOM, BOOM, FUEL, INVENTION, ROOM]
 /// Months a newcomer spends its backers' money on opening showrooms fast.
 const PUSH: u32 = 120
 /// Share of a rival's sales left after parts and pay, and the share its works and staff cost at full size.
@@ -440,8 +441,8 @@ pub fn new_game(seed: u32, level: u8) -> Game {
     g.cash = match level { 0 => 90000.0, 1 => 60000.0, _ => 42000.0 }
     g.lands[0].factory = 1
     g.lands[0].offices = 2
-    for r in 0..RIVALS {
-        g.rivals[r].firm = r.to_u8()
+    for r in 0..STARTERS {
+        g.rivals[r].stage = TRADING
         g.lands[0].rivals[r] = (2 + r).to_u8()
         for k in 0..KINDS {
             g.rivals[r].models[k] = Design { kind: k.to_u8(), color: ((r * 3 + k * 2 + 1) % 8).to_u8(), mid: if k == 0 { 0 } else { 1 } }
@@ -703,7 +704,7 @@ fn produce(mut g: Game, mut book: Ledger, y: f64) {
 fn sell(mut g: Game, mut book: Ledger, y: f64) {
     let want: [[f64; 8]; 6] = [[0.0; 8]; 6]
     let q: [f64; 6] = [0.0; 6]
-    let rq: [[f64; 4]; 3] = [[0.0; 4]; 3]
+    let rq: [[f64; 4]; 9] = [[0.0; 4]; 9]
     for m in 0..SLOTS {
         g.models[m].wanted = 0.0
         g.models[m].sold = 0.0
@@ -712,6 +713,7 @@ fn sell(mut g: Game, mut book: Ledger, y: f64) {
     for r in 0..RIVALS {
         g.rivals[r].sold = 0.0
         g.rivals[r].sales = 0.0
+        if g.rivals[r].stage != TRADING { continue }
         for k in 0..KINDS { rq[r][k] = quality(g.rivals[r].models[k], g.turn) }
     }
     let world = 0.0
@@ -731,16 +733,17 @@ fn sell(mut g: Game, mut book: Ledger, y: f64) {
                 pulls[m] = pull(q[m], local_price(car, g.lands[l]), usual, g.brand, coverage(g.lands[l].offices))
                 sum += pulls[m]
             }
-            let rp: [f64; 3] = [0.0; 3]
+            let rp: [f64; 9] = [0.0; 9]
             for r in 0..RIVALS {
-                let firm = g.rivals[r].firm
-                rp[r] = pull(rq[r][k], usual * RIVAL_PRICE[firm], usual, RIVAL_FAME[firm], coverage(g.lands[l].rivals[r]))
+                if g.lands[l].rivals[r] == 0 { continue }
+                rp[r] = pull(rq[r][k], usual * RIVAL_PRICE[r], usual, RIVAL_FAME[r], coverage(g.lands[l].rivals[r]))
                 sum += rp[r]
             }
             for r in 0..RIVALS {
+                if g.lands[l].rivals[r] == 0 { continue }
                 let n = buyers * rp[r] / sum
                 g.rivals[r].sold += n
-                g.rivals[r].sales += n * usual * RIVAL_PRICE[g.rivals[r].firm]
+                g.rivals[r].sales += n * usual * RIVAL_PRICE[r]
                 g.lands[l].market += n
             }
             for m in 0..SLOTS {
@@ -798,9 +801,11 @@ fn research(mut g: Game, mut book: Ledger, y: f64) {
             g.points[f] = 0.0
             headline(mut g, NEWS_TECH, f.to_u8(), g.tech[f])
         }
-        // Once all three rivals have it, it is common knowledge.
+        // Once every maker has it, it is common knowledge.
         let shared = TOP_LEVEL
-        for r in 0..RIVALS { shared = std.num.min(shared, g.rivals[r].tech[f].to_u8()) }
+        for r in 0..RIVALS {
+            if g.rivals[r].stage != WAITING { shared = std.num.min(shared, g.rivals[r].tech[f].to_u8()) }
+        }
         if shared > g.tech[f] {
             g.tech[f] = shared
             g.points[f] = 0.0
@@ -824,9 +829,9 @@ const FLAIR: [[f64; 6]; 9] = [
 const ARRIVE: [f64; 8] = [1908.0, 1909.0, 1922.0, 1908.0, 1926.0, 1948.0, 1956.0, 1934.0]
 
 /// The technology level a maker works towards.
-fn rival_aim(g: Game, firm: u8, field: u64, y: f64) -> f64 {
+fn rival_aim(g: Game, r: u64, field: u64, y: f64) -> f64 {
     let edge = match g.level { 0 => -0.35, 1 => 0.0, _ => 0.4 }
-    std.f64.clamp(frontier(y) + FLAIR[firm][field] + edge, 0.0, 7.0)
+    std.f64.clamp(frontier(y) + FLAIR[r][field] + edge, 0.0, 7.0)
 }
 
 /// Puts the maker's newest technology in one body type, with fresh looks.
@@ -841,44 +846,81 @@ fn restyle(mut g: Game, r: u64, k: u64) {
     g.rivals[r].launched[k] = g.turn
 }
 
-/// A new maker may take a failed one's place once its own time has come. One whose time passed
-/// while there was no room never starts, so each newcomer belongs to its era.
-fn welcome(mut g: Game, y: f64) {
-    let next: u64 = 0
-    for f in g.firms.to_u64()..FIRMS { if y >= STARTS[f] { next = f } }
-    if next == 0 || (g.newest > 0 && g.turn < g.newest + APART) { return }
-    for r in 0..RIVALS {
-        let closed = g.rivals[r].closed
-        if closed == 0 || g.turn < closed + VACANT { continue }
-        if roll(mut g) > 0.03 { return }
-        let firm = next.to_u8()
-        let home = HOME[firm]
-        g.rivals[r] = Rival { firm, opened: g.turn, cash: office_price(6, y) * 12.0 }
-        for f in 0..FIELDS { g.rivals[r].tech[f] = rival_aim(g, firm, f, y) }
-        for k in 0..KINDS { restyle(mut g, r, k) }
-        g.lands[0].rivals[r] = 2
-        g.lands[home].rivals[r] = 6
-        g.firms = firm + 1
-        g.newest = g.turn
-        headline(mut g, NEWS_NEWCOMER, firm, home)
-        return
+/// Buyers in the world against an ordinary year: 1 is normal, less is a slump or a war.
+fn mood(turn: u32) -> f64 {
+    let century = (year_at(turn) - 1908.0) / 100.0
+    let sum: f64 = 0.0
+    let all: f64 = 0.0
+    for l in 0..LANDS {
+        let size = SIZE_THEN[l] + (SIZE_NOW[l] - SIZE_THEN[l]) * century
+        sum += size * climate(turn, l)
+        all += size
     }
+    sum / all
+}
+
+/// Chance this month that each kind of change brings in a new maker.
+pub fn arrival_odds(g: Game) -> [f64; 4] {
+    let y = g.year()
+    let now = mood(g.turn)
+    let growth = if g.turn < 24 { 1.0 } else { trade(y) * now / (trade(y - 2.0) * mood(g.turn - 24)) }
+    let makers: f64 = 0.0
+    for r in g.rivals { if r.stage == TRADING { makers += 1.0 } }
+    // New ideas count for most while they are new.
+    let level = frontier(y)
+    let fresh = level >= 1.0 && level - std.f64.floor(level) < 0.18
+    // A crowded trade puts new makers off, and nobody lends to one in a slump unless fuel is dear.
+    let space = 1.0 / (1.0 + 0.5 * std.f64.max(makers - 3.0, 0.0))
+    let nerve = if growth < 0.9 || now < 0.6 { space * 0.1 } else { space }
+    [
+        0.016 * std.f64.clamp(growth - 1.15, 0.0, 1.0) * nerve,
+        if fresh { 0.008 * nerve } else { 0.0 },
+        if oil_crisis(g.turn) { 0.02 * space } else { 0.0 },
+        (0.001 + 0.003 * std.f64.max(3.0 - makers, 0.0)) * nerve,
+    ]
+}
+
+fn welcome(mut g: Game, y: f64) {
+    let odds = arrival_odds(g)
+    let luck = roll(mut g)
+    let cause: u64 = 0
+    while cause < odds.len() && luck >= odds[cause] {
+        luck -= odds[cause]
+        cause += 1
+    }
+    if cause == odds.len() { return }
+    // Any maker whose home is ready may come, but most likely one this change suits.
+    let who: u64 = RIVALS
+    let sum: f64 = 0.0
+    for r in STARTERS..RIVALS {
+        if g.rivals[r].stage != WAITING || y < ARRIVE[HOME[r]] { continue }
+        let weight: f64 = if CALLING[r] == cause { 5.0 } else { 1.0 }
+        sum += weight
+        if roll(mut g) * sum < weight { who = r }
+    }
+    if who == RIVALS { return }
+    g.rivals[who] = Rival { stage: TRADING, opened: g.turn, cash: office_price(6, y) * 12.0 }
+    for f in 0..FIELDS { g.rivals[who].tech[f] = rival_aim(g, who, f, y) }
+    for k in 0..KINDS { restyle(mut g, who, k) }
+    g.lands[0].rivals[who] = 2
+    g.lands[HOME[who]].rivals[who] = 6
+    headline(mut g, NEWS_NEWCOMER, who.to_u8(), cause.to_u8())
 }
 
 fn compete(mut g: Game, y: f64) {
     welcome(mut g, y)
     for r in 0..RIVALS {
-        let firm = g.rivals[r].firm
+        if g.rivals[r].stage == WAITING { continue }
         for f in 0..FIELDS {
-            let aim = rival_aim(g, firm, f, y)
+            let aim = rival_aim(g, r, f, y)
             let have = g.rivals[r].tech[f]
             if have < aim { g.rivals[r].tech[f] = std.f64.min(have + 0.012, aim) }
         }
         // Research above goes on after a firm closes: its engineers work elsewhere, and what the
         // trade knows still becomes common knowledge.
-        if g.rivals[r].closed > 0 { continue }
+        if g.rivals[r].stage != TRADING { continue }
         rival_books(mut g, r, y)
-        if g.rivals[r].closed > 0 { continue }
+        if g.rivals[r].stage != TRADING { continue }
         for k in 0..KINDS {
             let age = g.turn - g.rivals[r].launched[k]
             if age < 30 || roll(mut g) > 0.06 { continue }
@@ -887,7 +929,7 @@ fn compete(mut g: Game, y: f64) {
             for f in 0..FIELDS { if g.rivals[r].tech[f].to_u8() != g.rivals[r].models[k].tech[f] { better = true } }
             if !better { continue }
             restyle(mut g, r, k)
-            if kind_open(k.to_u8(), g.rivals[r].models[k].tech[1]) { headline(mut g, NEWS_RIVAL_MODEL, firm, k.to_u8()) }
+            if kind_open(k.to_u8(), g.rivals[r].models[k].tech[1]) { headline(mut g, NEWS_RIVAL_MODEL, r.to_u8(), k.to_u8()) }
         }
         let young = g.rivals[r].opened > 0 && g.turn < g.rivals[r].opened + PUSH
         if roll(mut g) < if young { 0.35 } else { 0.09 } {
@@ -917,9 +959,10 @@ fn rival_books(mut g: Game, r: u64, y: f64) {
     firm.red = if firm.cash < 0.0 { firm.red + 1 } else { 0 }
     if firm.red >= GRACE {
         // Its last month's sales stand until the next turn, so every share of the market agrees.
+        firm.stage = BANKRUPT
         firm.closed = g.turn + 1
         for l in 0..LANDS { g.lands[l].rivals[r] = 0 }
-        headline(mut g, NEWS_RIVAL_BUST, firm.firm, 0)
+        headline(mut g, NEWS_RIVAL_BUST, r.to_u8(), 0)
     }
     g.rivals[r] = firm
 }
