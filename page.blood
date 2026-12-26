@@ -1,0 +1,111 @@
+/// A screen as data: what it says and what the player can do there, with nothing about how it
+/// looks. `ui.blood` writes one, and each version of the game draws it its own way.
+namespace marque
+
+/// What pressing or choosing something does: an operation for `act` and its two numbers.
+@derive(Copy, Eq)
+pub struct Deed { pub op: u32, pub a: i32 = 0, pub b: i32 = 0 }
+
+@derive(Copy, Eq)
+pub enum Voice { Plain, Note, Sum, Verdict }
+
+@derive(Copy, Eq)
+pub enum Weight { Normal, Main, Quiet }
+
+/// What a run of items makes together. Every `Open` has a `Close`.
+@derive(Copy, Eq)
+pub enum Group {
+    Title
+    Panel
+    Facts
+    Row
+    /// One research subject.
+    Field
+    /// Marks out of a hundred with the public's expectation at fifty.
+    Ratings
+    /// One mark on its own, with no expectation to meet.
+    Fame
+    /// A number with a button on each side.
+    Count
+    Steps
+    News
+    Books
+    BooksTotal
+    Standings
+    Models
+    /// What a new design costs. It stays in view while the rest scrolls.
+    Deal
+}
+
+pub enum Item {
+    Open { group: Group }
+    Close { group: Group }
+
+    Heading { text: str }
+    Subheading { text: str }
+    /// A paragraph, with some of it stressed.
+    Say { voice: Voice, before: str, strong: str, after: str }
+    /// A warning with the way to put it right.
+    Alert { text: str, label: str, deed: Deed }
+    Fact { name: str, value: str }
+    Button { weight: Weight, label: str, deed: Deed, on: bool }
+    /// `deed.b` is left out: it is the value chosen.
+    Slider { label: str, value: str, deed: Deed, lo: i64, hi: i64, step: i64, at: i64 }
+
+    /// One of several, all in view. `name` tells the sets on a screen apart.
+    Pick { legend: str, name: str, cars: bool }
+    PickOne { label: str, deed: Deed, picked: bool, on: bool }
+    PickEnd
+    /// One of several from a list. `narrow` is only for windows too small for the map's names.
+    Choose { label: str, op: u32, a: Option<i32>, narrow: bool }
+    ChooseOne { label: str, value: u64, picked: bool }
+    ChooseEnd
+    /// Colours. With `many`, several can be picked at once.
+    Paint { legend: str, names: str, finish: u8, many: bool }
+    Swatch { color: u64, deed: Deed, picked: bool, on: bool, vogue: i32 }
+    PaintEnd
+
+    Step { text: str, done: bool, deed: Deed }
+    Story { text: str }
+    Line { name: str, value: f64 }
+    /// Monthly profit for two years. `top` is the furthest from zero.
+    Trend { months: [f64; 24], top: f64 }
+    Standing { name: str, sold: f64, share: i64, mine: bool }
+    /// A maker that has gone, and when.
+    Gone { name: str, when: str }
+    ModelRow { name: str, about: str, sold: f64, wanted: f64, stock: f64, prototype: bool }
+    Mark { name: str, id: str, value: i64 }
+    Progress { value: i64 }
+    Number { text: str }
+
+    /// The player's company name, still to be typed.
+    Name { text: str }
+    Start
+    Continue
+}
+
+/// What the top bar shows.
+pub struct Bar { pub firm: str, pub date: str, pub cash: f64, pub profit: f64, pub share: f64, pub livery: u8, pub playing: bool }
+
+pub struct Page { pub items: Vec<Item> }
+
+pub fn Page.new() -> Page { Page { items: Vec.with_capacity(96) } }
+
+pub fn Page.add(mut p: Page, move i: Item) { p.items.push(move i) }
+
+pub fn Page.open(mut p: Page, g: Group) { p.add(.Open { group: g }) }
+pub fn Page.close(mut p: Page, g: Group) { p.add(.Close { group: g }) }
+pub fn Page.heading(mut p: Page, move text: str) { p.add(.Heading { text: move text }) }
+pub fn Page.sub(mut p: Page, move text: str) { p.add(.Subheading { text: move text }) }
+pub fn Page.say(mut p: Page, move text: str) { p.add(.Say { voice: .Plain, before: move text, strong: "", after: "" }) }
+pub fn Page.note(mut p: Page, move text: str) { p.add(.Say { voice: .Note, before: move text, strong: "", after: "" }) }
+pub fn Page.stress(mut p: Page, voice: Voice, move before: str, move strong: str, move after: str) {
+    p.add(.Say { voice: voice, before: move before, strong: move strong, after: move after })
+}
+pub fn Page.fact(mut p: Page, move name: str, move value: str) { p.add(.Fact { name: move name, value: move value }) }
+pub fn Page.button(mut p: Page, weight: Weight, op: u32, a: i32, b: i32, on: bool, move label: str) {
+    p.add(.Button { weight: weight, label: move label, deed: Deed { op: op, a: a, b: b }, on: on })
+}
+pub fn Page.slider(mut p: Page, move label: str, move value: str, op: u32, a: i32, lo: i64, hi: i64, step: i64, at: i64) {
+    p.add(.Slider { label: move label, value: move value, deed: Deed { op: op, a: a }, lo: lo, hi: hi, step: step, at: at })
+}

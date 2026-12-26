@@ -1,0 +1,218 @@
+/// The interface as the browser's markup, rebuilt from the game after every action. Controls carry
+/// `data-a="op,a,b"` or, for a control with its own value, `data-r="op,a"`.
+namespace marque
+
+const ICONS: [str; 7] = [
+    "<path d='M3 20V10l5 3v-3l5 3v-3l5 3V4h3v16z'/>",
+    "<path d='M5 3h14v18H5zM9 7h2M13 7h2M9 11h2M13 11h2M10 21v-5h4v5'/>",
+    "<path d='M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.500L14 9V3M7.500 15h9'/>",
+    "<path d='M4 20l4-1L19.500 7.500l-3-3L5 16zM14 7l3 3M12 20h8'/>",
+    "<path d='M12 21a9 9 0 1 1 9-9M12 12l4.500-4.500M12 7V5M7 12H5M17 17l2 2 3-4'/>",
+    "<path d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'/>",
+    "<path d='M4 10v5h3l8 4V6l-8 4zM18.500 9.500a4 4 0 0 1 0 6M8 15v5h3v-3.500'/>",
+]
+
+fn icon(mut h: str, path: str) {
+    h.push("<svg viewBox='0 0 24 24' aria-hidden='true' focusable='false'>")
+    h.push(path)
+    h.push("</svg>")
+}
+
+fn hex6(v: u32) -> str {
+    let digits = "0123456789abcdef"
+    let s = "#"
+    for i in 0..6u32 {
+        let d = ((v >> (20 - i * 4)) & 15).to_u64()
+        s.push(digits[d..d + 1])
+    }
+    s
+}
+
+fn tone(v: f64) -> str { if is_loss(v) { "down" } else { "up" } }
+
+pub fn render_ui(g: Game) -> str {
+    let h = ""
+    if g.phase > 0 {
+        topbar(mut h, bar_of(g))
+        if g.phase == 1 {
+            h.push("<nav class='depts' aria-label='Departments'>")
+            for i in 0..DEPT.len() {
+                h.push("<button type='button' data-a='1,$i,0'")
+                if g.screen.to_u64() == i { h.push(" aria-current='page'") }
+                h.push(">")
+                icon(mut h, ICONS[i])
+                h.push("<span>${DEPT[i]}</span></button>")
+            }
+            h.push("</nav>")
+            pins(mut h, g)
+            // Headlines follow the player to every desk; the works shows them in full.
+            h.push("<div class='wire${if g.screen == SCREEN_HQ { " sr" } else { "" }}' role='status'>")
+            for i in 0..std.num.min(g.news_len.to_u64(), 3) { h.push("<p data-k='n${g.turn}$i'>${news_text(g, g.news[i])}</p>") }
+            h.push("</div>")
+        }
+    }
+    let w = Writer { panel: "s${g.phase}${g.screen}" }
+    for item in page_of(g).items { w.write(mut h, item) }
+    h
+}
+
+fn topbar(mut h: str, b: Bar) {
+    h.push("<header class='bar' style='--livery:${hex6(PAINT_HEX[b.livery])};--on-livery:${if dark_on(b.livery) { "#14251f" } else { "#fff" }}'><div class='firm'><strong>${b.firm}</strong><time>${b.date}</time></div><dl>")
+    h.push("<div class='${tone(b.cash)}'><dt>Cash</dt><dd>${money(b.cash)}</dd></div>")
+    h.push("<div class='${tone(b.profit)}'><dt>Last month</dt><dd>${if b.profit >= 0.5 { "+" } else { "" }}${money(b.profit)}</dd></div>")
+    h.push("<div><dt>World share</dt><dd>${percent(b.share)}</dd></div></dl>")
+    if b.playing {
+        h.push("<div class='turn'><button type='button' class='run' data-h='run' aria-pressed='false'><svg viewBox='0 0 24 24' aria-hidden='true'><path class='go' d='M7 5l11 7-11 7z'/><path class='halt' d='M8 5v14M16 5v14'/></svg><span>Run months</span></button>")
+        h.push("<button type='button' class='main' data-a='2,0,0' data-key='space'>End month</button></div>")
+    }
+    h.push("</header>")
+}
+
+fn pins(mut h: str, g: Game) {
+    if g.screen == SCREEN_HQ {
+        h.push("<div class='pins' data-k='hq'>")
+        for i in 1..DEPT.len() {
+            h.push("<button type='button' class='pin' data-a='1,$i,0' tabindex='-1'>${PIN[i]}</button>")
+        }
+        h.push("</div>")
+    } else if g.screen == SCREEN_MAP {
+        h.push("<div class='pins' data-k='map'>")
+        for l in 0..LANDS {
+            let land = g.lands[l]
+            h.push("<button type='button' class='pin land' data-a='10,$l,0' aria-pressed='${g.land.to_u64() == l}'><span>${PLACE[l]}</span>")
+            if land.offices > 0 { h.push("<i>${percent(land.share)}</i>") }
+            h.push("</button>")
+        }
+        h.push("</div>")
+    }
+}
+
+/// Turns a page's items into markup, remembering what the ones already written opened.
+struct Writer {
+    panel: str
+    titled: bool = false
+    deal: bool = false
+    /// The set of choices being written.
+    set: str = ""
+    many: bool = false
+}
+
+fn Writer.write(mut w: Writer, mut h: str, item: Item) {
+    match item {
+        .Open { group } => {
+            if group == .Title { w.titled = true }
+            if group == .Deal { w.deal = true }
+            match group {
+                .Title => h.push("<section class='title' data-k='title'>")
+                .Panel => h.push("<section class='panel' data-k='${w.panel}' aria-labelledby='panel-title' tabindex='-1'>")
+                .Facts => h.push(if w.deal { "<dl>" } else { "<dl class='facts'>" })
+                .Row => h.push("<div class='row'>")
+                .Field => h.push("<div class='field'>")
+                .Ratings => h.push("<div class='ratings'>")
+                .Fame => h.push("<div class='ratings'>")
+                .Count => h.push("<div class='count'>")
+                .Steps => h.push("<ol class='steps'>")
+                .News => h.push("<ul class='news'>")
+                .Books => h.push("<table class='books'><tbody>")
+                .BooksTotal => h.push("</tbody><tfoot>")
+                .Standings => h.push("<table class='rank'><tbody>")
+                .Models => h.push("<table class='models'><thead><tr><th scope='col'>Model</th><th scope='col'>Sold</th><th scope='col'>Wanted</th><th scope='col'>Stock</th></tr></thead><tbody>")
+                .Deal => h.push("<footer class='deal'>")
+            }
+        }
+        .Close { group } => {
+            if group == .Deal { w.deal = false }
+            match group {
+                .Title => h.push("</section>")
+                .Panel => h.push("</section>")
+                .Facts => h.push("</dl>")
+                .Steps => h.push("</ol>")
+                .News => h.push("</ul>")
+                .Books => h.push("</table>")
+                .BooksTotal => h.push("</tfoot>")
+                .Standings => h.push("</tbody></table>")
+                .Models => h.push("</tbody></table>")
+                .Deal => h.push("</footer>")
+                _ => h.push("</div>")
+            }
+        }
+        .Heading { text } => h.push(if w.titled { "<h1>$text</h1>" } else { "<h1 id='panel-title'>$text</h1>" })
+        .Subheading { text } => h.push("<h2>$text</h2>")
+        .Say { voice, before, strong, after } => {
+            h.push(match voice { .Plain => "<p>", .Note => "<p class='note'>", .Sum => "<p class='sum'>", .Verdict => "<p class='verdict'>" })
+            h.push(before)
+            if strong.len() > 0 { h.push("<b>$strong</b>") }
+            h.push(after)
+            h.push("</p>")
+        }
+        .Alert { text, label, deed } => h.push("<p class='alert'>$text <button type='button' class='link' data-a='${deed.op},${deed.a},${deed.b}'>$label</button></p>")
+        .Fact { name, value } => h.push("<div><dt>$name</dt><dd>$value</dd></div>")
+        .Button { weight, label, deed, on } => {
+            h.push("<button type='button' class='${match weight { .Normal => "", .Main => "main", .Quiet => "quiet" }}' data-a='${deed.op},${deed.a},${deed.b}'")
+            if !on { h.push(" disabled") }
+            h.push(">$label</button>")
+        }
+        .Slider { label, value, deed, lo, hi, step, at } => {
+            h.push("<label class='slide'><span>$label</span><output>$value</output>")
+            h.push("<input type='range' data-r='${deed.op},${deed.a}' min='$lo' max='$hi' step='$step' value='$at' style='--at:${share_of(at - lo, hi - lo)}%' aria-valuetext='$value'${if hi <= lo { " disabled" } else { "" }}></label>")
+        }
+        .Pick { legend, name, cars } => {
+            w.set = name.clone()
+            h.push("<fieldset class='pick${if cars { " cars" } else { "" }}'><legend>$legend</legend><div>")
+        }
+        .PickOne { label, deed, picked, on } => {
+            h.push("<label><input type='radio' name='${w.set}' data-a='${deed.op},${deed.a},${deed.b}'")
+            if picked { h.push(" checked") }
+            if !on { h.push(" disabled") }
+            h.push("><span>$label</span></label>")
+        }
+        .PickEnd => h.push("</div></fieldset>")
+        .Choose { label, op, a, narrow } => {
+            h.push("<label class='choose${if narrow { " narrow" } else { "" }}'><span>$label</span><select data-r='$op")
+            if a is .Some(id) { h.push(",$id") }
+            h.push("'>")
+        }
+        .ChooseOne { label, value, picked } => h.push("<option value='$value'${if picked { " selected" } else { "" }}>$label</option>")
+        .ChooseEnd => h.push("</select></label>")
+        .Paint { legend, names, finish, many } => {
+            w.many = many
+            h.push("<fieldset class='paint f$finish'><legend>$legend<b>$names</b></legend><div>")
+        }
+        .Swatch { color, deed, picked, on, vogue } => {
+            if w.many { h.push("<label class='${if vogue > 0 { "hot" } else { "" }}' style='--c:${hex6(PAINT_HEX[color])}'><input type='checkbox' name='c$color'") }
+            else { h.push("<label style='--c:${hex6(PAINT_HEX[color])}'><input type='radio' name='livery'") }
+            h.push(" data-a='${deed.op},${deed.a},${deed.b}' aria-label='${PAINTS[color]}${if vogue > 0 { ", in fashion" } else if vogue < 0 { ", out of fashion" } else { "" }}'")
+            if picked { h.push(" checked") }
+            if !on { h.push(" disabled") }
+            h.push("><span></span></label>")
+        }
+        .PaintEnd => h.push("</div></fieldset>")
+        .Step { text, done, deed } => h.push("<li class='${if done { "done" } else { "todo" }}'><button type='button' data-a='${deed.op},${deed.a},${deed.b}'>$text</button>${if done { "<span class='sr'>, done</span>" } else { "" }}</li>")
+        .Story { text } => h.push("<li>$text</li>")
+        .Line { name, value } => h.push("<tr class='${tone(value)}'><th scope='row'>$name</th><td>${money(value)}</td></tr>")
+        .Trend { months, top } => {
+            h.push("<figure class='trend'><figcaption>Profit, last two years</figcaption><svg viewBox='0 0 240 72' role='img' aria-label='Monthly profit. Best month in either direction ${money(top)}.' preserveAspectRatio='none'><path class='zero' d='M0 36H240'/>")
+            for i in 0..months.len() {
+                let v = months[i]
+                let size = std.f64.abs(v) / top * 34.0
+                if size < 0.5 { continue }
+                let y = if v > 0.0 { 36.0 - size } else { 36.0 }
+                h.push("<rect class='${tone(v)}' x='${i * 10 + 1}' width='8' y='${y.to_i64()}' height='${(size + 0.5).to_i64()}'/>")
+            }
+            h.push("</svg></figure>")
+        }
+        .Standing { name, sold, share, mine } => h.push("<tr${if mine { " class='me'" } else { "" }}><th scope='row'>$name</th><td>${whole(sold)}</td><td><meter min='0' max='100' value='$share' aria-label='Share of sales'></meter></td></tr>")
+        .Gone { name, when } => h.push("<tr><th scope='row'>$name</th><td colspan='2'>Bankrupt, $when</td></tr>")
+        .ModelRow { name, about, sold, wanted, stock, prototype } => {
+            h.push("<tr><th scope='row'>$name<small>$about</small></th>")
+            if prototype { h.push("<td colspan='3'>Prototype</td>") } else { h.push("<td>${whole(sold)}</td><td>${whole(wanted)}</td><td>${whole(stock)}</td>") }
+            h.push("</tr>")
+        }
+        .Mark { name, id, value } => h.push("<div><span id='$id'>$name</span><meter min='0' max='100' value='$value' aria-labelledby='$id'></meter><b>$value</b></div>")
+        .Progress { value } => h.push("<progress max='100' value='$value' aria-label='Progress'></progress>")
+        .Number { text } => h.push("<b>$text</b>")
+        .Name { text } => h.push("<label class='name'>Company name<input type='text' data-h='name' maxlength='20' value='$text' placeholder='Marque Motors' autocomplete='off' spellcheck='false'></label>")
+        .Start => h.push("<button type='button' class='main' data-h='start'>Open for business</button>")
+        .Continue => h.push("<button type='button' data-h='continue'>Continue saved game</button>")
+    }
+}

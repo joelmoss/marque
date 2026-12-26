@@ -1,5 +1,4 @@
-/// The whole interface as markup, rebuilt from the game after every action. Controls carry
-/// `data-a="op,a,b"` or, for a control with its own value, `data-r="op,a"`.
+/// What every screen says and offers, as pages, and what each action does to the game.
 namespace marque
 
 pub const OP_SCREEN: u32 = 1
@@ -102,80 +101,34 @@ fn set_draft(mut g: Game, part: i32, v: u8) {
 
 // ---- Small pieces -----------------------------------------------------------------------------
 
-const ICONS: [str; 7] = [
-    "<path d='M3 20V10l5 3v-3l5 3v-3l5 3V4h3v16z'/>",
-    "<path d='M5 3h14v18H5zM9 7h2M13 7h2M9 11h2M13 11h2M10 21v-5h4v5'/>",
-    "<path d='M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.500L14 9V3M7.500 15h9'/>",
-    "<path d='M4 20l4-1L19.500 7.500l-3-3L5 16zM14 7l3 3M12 20h8'/>",
-    "<path d='M12 21a9 9 0 1 1 9-9M12 12l4.500-4.500M12 7V5M7 12H5M17 17l2 2 3-4'/>",
-    "<path d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'/>",
-    "<path d='M4 10v5h3l8 4V6l-8 4zM18.500 9.500a4 4 0 0 1 0 6M8 15v5h3v-3.500'/>",
-]
-const DEPT: [str; 7] = ["Works", "Office", "Laboratory", "Drawing board", "Test track", "World", "Advertising"]
-const PIN: [str; 7] = ["Works", "Office", "Laboratory", "Drawing board", "Test track", "Factory and sales", "Advertising"]
+pub const DEPT: [str; 7] = ["Works", "Office", "Laboratory", "Drawing board", "Test track", "World", "Advertising"]
+pub const PIN: [str; 7] = ["Works", "Office", "Laboratory", "Drawing board", "Test track", "Factory and sales", "Advertising"]
 
-fn icon(mut h: str, path: str) {
-    h.push("<svg viewBox='0 0 24 24' aria-hidden='true' focusable='false'>")
-    h.push(path)
-    h.push("</svg>")
-}
+pub fn share_of(a: i64, b: i64) -> i64 { if b <= 0 { 0 } else { a * 100 / b } }
 
-fn button(mut h: str, class: str, op: u32, a: i32, b: i32, on: bool, label: str) {
-    h.push("<button type='button' class='$class' data-a='$op,$a,$b'")
-    if !on { h.push(" disabled") }
-    h.push(">$label</button>")
-}
-
-/// A labelled slider with its value written out beside the name.
-fn slider(mut h: str, label: str, value_text: str, op: u32, a: i32, lo: i64, hi: i64, step: i64, v: i64) {
-    let on = if hi <= lo { " disabled" } else { "" }
-    h.push("<label class='slide'><span>$label</span><output>$value_text</output>")
-    h.push("<input type='range' data-r='$op,$a' min='$lo' max='$hi' step='$step' value='$v' style='--at:${share_of(v - lo, hi - lo)}%' aria-valuetext='$value_text'$on></label>")
-}
-
-fn share_of(a: i64, b: i64) -> i64 { if b <= 0 { 0 } else { a * 100 / b } }
-
-fn choice(mut h: str, legend: str, op: u32, part: i32, names: [str], picked: u8, open: u8 -> bool) {
-    h.push("<fieldset class='pick'><legend>$legend</legend><div>")
+fn choice(mut p: Page, move legend: str, op: u32, part: i32, names: [str], picked: u8, open: u8 -> bool) {
+    p.add(.Pick { legend: move legend, name: "p$part", cars: false })
     for i in 0..names.len() {
-        let me = i.to_u8() == picked
-        h.push("<label><input type='radio' name='p$part' data-a='$op,$part,$i'")
-        if me { h.push(" checked") }
-        if !open(i.to_u8()) { h.push(" disabled") }
-        h.push("><span>${names[i]}</span></label>")
+        p.add(.PickOne { label: names[i].clone(), deed: Deed { op: op, a: part, b: i.to_i32() }, picked: i.to_u8() == picked, on: open(i.to_u8()) })
     }
-    h.push("</div></fieldset>")
+    p.add(.PickEnd)
 }
 
-fn hex6(v: u32) -> str {
-    let digits = "0123456789abcdef"
-    let s = "#"
-    for i in 0..6u32 {
-        let d = ((v >> (20 - i * 4)) & 15).to_u64()
-        s.push(digits[d..d + 1])
-    }
-    s
-}
-
-fn livery_box(mut h: str, picked: u8) {
-    h.push("<fieldset class='paint f$GLOSS'><legend>Company colour<b>${PAINTS[picked]}</b></legend><div>")
-    for i in 0..LIVERIES {
-        h.push("<label style='--c:${hex6(PAINT_HEX[i])}'><input type='radio' name='livery' data-a='$OP_LIVERY,$i,0' aria-label='${PAINTS[i]}'")
-        if i.to_u8() == picked { h.push(" checked") }
-        h.push("><span></span></label>")
-    }
-    h.push("</div></fieldset>")
+fn livery_box(mut p: Page, picked: u8) {
+    p.add(.Paint { legend: "Company colour", names: PAINTS[picked].clone(), finish: GLOSS, many: false })
+    for i in 0..LIVERIES { p.add(.Swatch { color: i, deed: Deed { op: OP_LIVERY, a: i.to_i32() }, picked: i.to_u8() == picked, on: true, vogue: 0 }) }
+    p.add(.PaintEnd)
 }
 
 /// The colours a car comes in. A colour that has left the shops stays on a car that offers it.
-fn paint_box(mut h: str, d: Design, op: u32, a: i32, y: f64, can_add: bool) {
+fn paint_box(mut p: Page, d: Design, op: u32, a: i32, y: f64, can_add: bool) {
     let names = ""
     for c in 0..PAINTS.len() {
         if !d.offers(c) { continue }
         if names.len() > 0 { names.push(", ") }
         names.push(PAINTS[c])
     }
-    h.push("<fieldset class='paint f${d.finish}'><legend>Paint<b>$names</b></legend><div>")
+    p.add(.Paint { legend: "Paint", names: move names, finish: d.finish, many: true })
     let more = can_add && paints(d) < MAX_COLORS
     let dots = false
     for c in 0..PAINTS.len() {
@@ -183,127 +136,87 @@ fn paint_box(mut h: str, d: Design, op: u32, a: i32, y: f64, can_add: bool) {
         if !on && !paint_open(c, y) { continue }
         let v = vogue(c, y)
         if v > 0 { dots = true }
-        h.push("<label class='${if v > 0 { "hot" } else { "" }}' style='--c:${hex6(PAINT_HEX[c])}'><input type='checkbox' name='c$c' data-a='$op,$a,$c' aria-label='${PAINTS[c]}${if v > 0 { ", in fashion" } else if v < 0 { ", out of fashion" } else { "" }}'")
-        if on { h.push(" checked") } else if !more { h.push(" disabled") }
-        h.push("><span></span></label>")
+        p.add(.Swatch { color: c, deed: Deed { op: op, a: a, b: c.to_i32() }, picked: on, on: on || more, vogue: v })
     }
+    p.add(.PaintEnd)
     let s = style(d, y)
-    h.push("</div></fieldset><p class='note'>${if s >= 0.6 { "Buyers like this paint, so the car sells a little better." } else if s <= -0.6 { "Buyers expect more from the paint now, so the car sells a little worse." } else { "The paint neither helps nor hurts sales." }}${if dots { " A dot marks a colour in fashion." } else { "" }}</p>")
+    p.note("${if s >= 0.6 { "Buyers like this paint, so the car sells a little better." } else if s <= -0.6 { "Buyers expect more from the paint now, so the car sells a little worse." } else { "The paint neither helps nor hurts sales." }}${if dots { " A dot marks a colour in fashion." } else { "" }}")
 }
 
-fn fact(mut h: str, name: str, value: str) { h.push("<div><dt>$name</dt><dd>$value</dd></div>") }
-
-fn tone(v: f64) -> str { if v < -0.5 { "down" } else { "up" } }
+/// Whether an amount is shown as a loss.
+pub fn is_loss(v: f64) -> bool { v < -0.5 }
 
 // ---- Frame ------------------------------------------------------------------------------------
 
-pub fn render_ui(g: Game) -> str {
-    let h = ""
+/// The page for wherever the player is: the title, a department's desk, or how it all ended.
+pub fn page_of(g: Game) -> Page {
+    let p = Page.new()
     if g.phase == 0 {
-        title(mut h, g)
-        return h
+        title(mut p, g)
+        return p
     }
-    topbar(mut h, g)
-    if g.phase == 1 {
-        h.push("<nav class='depts' aria-label='Departments'>")
-        for i in 0..DEPT.len() {
-            h.push("<button type='button' data-a='1,$i,0'")
-            if g.screen.to_u64() == i { h.push(" aria-current='page'") }
-            h.push(">")
-            icon(mut h, ICONS[i])
-            h.push("<span>${DEPT[i]}</span></button>")
-        }
-        h.push("</nav>")
-        pins(mut h, g)
-        // Headlines follow the player to every desk; the works shows them in full.
-        h.push("<div class='wire${if g.screen == SCREEN_HQ { " sr" } else { "" }}' role='status'>")
-        for i in 0..std.num.min(g.news_len.to_u64(), 3) { h.push("<p data-k='n${g.turn}$i'>${news_text(g, g.news[i])}</p>") }
-        h.push("</div>")
-    }
-    h.push("<section class='panel' data-k='s${g.phase}${g.screen}' aria-labelledby='panel-title' tabindex='-1'>")
-    if g.phase > 1 { ending(mut h, g) } else {
+    p.open(.Panel)
+    if g.phase > 1 { ending(mut p, g) } else {
         match g.screen {
-            0 => works_panel(mut h, g)
-            1 => office_panel(mut h, g)
-            2 => lab_panel(mut h, g)
-            3 => design_panel(mut h, g)
-            4 => test_panel(mut h, g)
-            5 => land_panel(mut h, g)
-            _ => ads_panel(mut h, g)
+            0 => works_panel(mut p, g)
+            1 => office_panel(mut p, g)
+            2 => lab_panel(mut p, g)
+            3 => design_panel(mut p, g)
+            4 => test_panel(mut p, g)
+            5 => land_panel(mut p, g)
+            _ => ads_panel(mut p, g)
         }
     }
-    h.push("</section>")
-    h
+    p.close(.Panel)
+    p
 }
 
-fn heading(mut h: str, text: str) { h.push("<h1 id='panel-title'>$text</h1>") }
-
-fn topbar(mut h: str, g: Game) {
-    h.push("<header class='bar' style='--livery:${hex6(PAINT_HEX[g.livery])};--on-livery:${if g.livery == 4 || g.livery >= 6 { "#14251f" } else { "#fff" }}'><div class='firm'><strong>${firm_name(g)}</strong><time>${date(g.turn)}</time></div><dl>")
-    h.push("<div class='${tone(g.cash)}'><dt>Cash</dt><dd>${money(g.cash)}</dd></div>")
-    let p = g.last.profit()
-    h.push("<div class='${tone(p)}'><dt>Last month</dt><dd>${if p >= 0.5 { "+" } else { "" }}${money(p)}</dd></div>")
-    h.push("<div><dt>World share</dt><dd>${percent(g.share)}</dd></div></dl>")
-    if g.phase == 1 {
-        h.push("<div class='turn'><button type='button' class='run' data-h='run' aria-pressed='false'><svg viewBox='0 0 24 24' aria-hidden='true'><path class='go' d='M7 5l11 7-11 7z'/><path class='halt' d='M8 5v14M16 5v14'/></svg><span>Run months</span></button>")
-        h.push("<button type='button' class='main' data-a='2,0,0' data-key='space'>End month</button></div>")
-    }
-    h.push("</header>")
+pub fn bar_of(g: Game) -> Bar {
+    Bar { firm: firm_name(g), date: date(g.turn), cash: g.cash, profit: g.last.profit(), share: g.share, livery: g.livery, playing: g.phase == 1 }
 }
 
-fn pins(mut h: str, g: Game) {
-    if g.screen == SCREEN_HQ {
-        h.push("<div class='pins' data-k='hq'>")
-        for i in 1..DEPT.len() {
-            h.push("<button type='button' class='pin' data-a='1,$i,0' tabindex='-1'>${PIN[i]}</button>")
-        }
-        h.push("</div>")
-    } else if g.screen == SCREEN_MAP {
-        h.push("<div class='pins' data-k='map'>")
-        for l in 0..LANDS {
-            let land = g.lands[l]
-            h.push("<button type='button' class='pin land' data-a='10,$l,0' aria-pressed='${g.land.to_u64() == l}'><span>${PLACE[l]}</span>")
-            if land.offices > 0 { h.push("<i>${percent(land.share)}</i>") }
-            h.push("</button>")
-        }
-        h.push("</div>")
-    }
-}
+/// Whether dark writing reads better than white on the company colour.
+pub fn dark_on(livery: u8) -> bool { livery == 4 || livery >= 6 }
 
-fn title(mut h: str, g: Game) {
-    h.push("<section class='title' data-k='title'><h1>Marque</h1><p>Detroit, January 1908. You have a brick shed, two showrooms and a hundred years to build the biggest car company in the world.</p>")
-    h.push("<label class='name'>Company name<input type='text' data-h='name' maxlength='20' value='${firm_or_blank(g)}' placeholder='Marque Motors' autocomplete='off' spellcheck='false'></label>")
-    livery_box(mut h, g.livery)
-    h.push("<fieldset class='pick'><legend>Starting money</legend><div>")
+fn title(mut p: Page, g: Game) {
+    p.open(.Title)
+    p.heading("Marque")
+    p.say("Detroit, January 1908. You have a brick shed, two showrooms and a hundred years to build the biggest car company in the world.")
+    p.add(.Name { text: firm_or_blank(g) })
+    livery_box(mut p, g.livery)
+    p.add(.Pick { legend: "Starting money", name: "level", cars: false })
     for (i, name) in [(0u8, "$$90,000, easy"), (1, "$$60,000, fair"), (2, "$$42,000, hard")] {
-        h.push("<label><input type='radio' name='level' data-a='22,$i,0'")
-        if g.level == i { h.push(" checked") }
-        h.push("><span>$name</span></label>")
+        p.add(.PickOne { label: name.clone(), deed: Deed { op: OP_LEVEL, a: i.to_i32() }, picked: g.level == i, on: true })
     }
-    h.push("</div></fieldset><div class='row'><button type='button' class='main' data-h='start'>Open for business</button>")
-    if g.notice > 0 { h.push("<button type='button' data-h='continue'>Continue saved game</button>") }
-    h.push("</div></section>")
+    p.add(.PickEnd)
+    p.open(.Row)
+    p.add(.Start)
+    if g.notice > 0 { p.add(.Continue) }
+    p.close(.Row)
+    p.close(.Title)
 }
 
 fn firm_or_blank(g: Game) -> str { if g.name[0] == 0 { "" } else { firm_name(g) } }
 
-fn ending(mut h: str, g: Game) {
+fn ending(mut p: Page, g: Game) {
     if g.phase == 2 {
-        heading(mut h, "In the hands of the receivers")
-        h.push("<p>${firm_name(g)} ran out of cash and credit in ${date(g.turn)}. The works will be sold and the name with it.</p>")
+        p.heading("In the hands of the receivers")
+        p.say("${firm_name(g)} ran out of cash and credit in ${date(g.turn)}. The works will be sold and the name with it.")
     } else {
-        heading(mut h, "One hundred years")
+        p.heading("One hundred years")
         let best = true
         for r in g.rivals { if r.sold > total_sold(g) { best = false } }
-        h.push(if best { "<p>January 2008. No company on earth sells more cars than ${firm_name(g)}.</p>" } else { "<p>January 2008. ${firm_name(g)} is still in business, which most car makers of 1908 cannot say.</p>" })
+        p.say(if best { "January 2008. No company on earth sells more cars than ${firm_name(g)}." } else { "January 2008. ${firm_name(g)} is still in business, which most car makers of 1908 cannot say." })
     }
-    h.push("<dl class='facts'>")
-    fact(mut h, "Profit over the years", money(g.earned))
-    fact(mut h, "Share of the world market", percent(g.share))
-    fact(mut h, "Models designed", whole(g.serials.to_f64()))
-    h.push("</dl>")
-    standings(mut h, g)
-    h.push("<div class='row'><button type='button' class='main' data-a='24,0,0'>Start a new company</button></div>")
+    p.open(.Facts)
+    p.fact("Profit over the years", money(g.earned))
+    p.fact("Share of the world market", percent(g.share))
+    p.fact("Models designed", whole(g.serials.to_f64()))
+    p.close(.Facts)
+    standings(mut p, g)
+    p.open(.Row)
+    p.button(.Main, OP_TITLE, 0, 0, true, "Start a new company")
+    p.close(.Row)
 }
 
 fn total_sold(g: Game) -> f64 {
@@ -314,8 +227,8 @@ fn total_sold(g: Game) -> f64 {
 
 // ---- Works ------------------------------------------------------------------------------------
 
-fn works_panel(mut h: str, g: Game) {
-    heading(mut h, "The works")
+fn works_panel(mut p: Page, g: Game) {
+    p.heading("The works")
     let built = g.serials > 0
     let tested = false
     let selling = false
@@ -326,261 +239,257 @@ fn works_panel(mut h: str, g: Game) {
     }
     for l in g.lands { hands += l.workers }
     if !(built && selling && hands > 0) || g.turn < 1 {
-        h.push("<h2>Your first car</h2><ol class='steps'>")
+        p.sub("Your first car")
+        p.open(.Steps)
         for (done, text, to) in [
-            (built, "Draw a car and build the prototype", 3u64), (tested, "Put it round the test track", 4),
+            (built, "Draw a car and build the prototype", 3i32), (tested, "Put it round the test track", 4),
             (selling, "Set a price and put it on sale", 4), (hands > 0, "Hire assemblers at the Eastern US factory", 5),
             (g.media[0] > 0, "Buy some newspaper advertising", 6),
         ] {
-            h.push("<li class='${if done { "done" } else { "todo" }}'><button type='button' data-a='1,$to,0'>$text</button>${if done { "<span class='sr'>, done</span>" } else { "" }}</li>")
+            p.add(.Step { text: text.clone(), done: done, deed: Deed { op: OP_SCREEN, a: to } })
         }
-        h.push("</ol><p class='note'>Then end the month. Orders, wages and news arrive on the first of the next.</p>")
+        p.close(.Steps)
+        p.note("Then end the month. Orders, wages and news arrive on the first of the next.")
     }
     if g.turn > 0 {
-        h.push("<h2>News</h2>")
-        if g.news_len == 0 { h.push("<p class='note'>A quiet month in the motor trade.</p>") } else {
-            h.push("<ul class='news'>")
-            for i in 0..g.news_len.to_u64() { h.push("<li>${news_text(g, g.news[i])}</li>") }
-            h.push("</ul>")
+        p.sub("News")
+        if g.news_len == 0 { p.note("A quiet month in the motor trade.") } else {
+            p.open(.News)
+            for i in 0..g.news_len.to_u64() { p.add(.Story { text: news_text(g, g.news[i]) }) }
+            p.close(.News)
         }
-        ledger(mut h, g)
+        ledger(mut p, g)
     }
 }
 
-fn ledger(mut h: str, g: Game) {
+fn ledger(mut p: Page, g: Game) {
     let b = g.last
-    h.push("<h2>Books for ${date(g.turn - 1)}</h2><table class='books'><tbody>")
-    line(mut h, "Car sales", b.sales, false)
-    line(mut h, "Materials", 0.0 - b.materials, false)
-    line(mut h, "Wages", 0.0 - b.wages, false)
-    line(mut h, "Factories", 0.0 - b.factories, false)
-    line(mut h, "Showrooms", 0.0 - b.offices, false)
-    line(mut h, "Shipping", 0.0 - b.shipping, false)
-    line(mut h, "Advertising", 0.0 - b.adverts, false)
-    line(mut h, "Research", 0.0 - b.research, false)
-    line(mut h, "Loan interest", 0.0 - b.interest, false)
-    line(mut h, "Tax", 0.0 - b.tax, false)
-    h.push("</tbody><tfoot>")
-    line(mut h, "Profit", b.profit(), true)
-    h.push("</tfoot></table>")
-    if b.dividends >= 0.5 { h.push("<p class='note'>Shareholders took ${money(b.dividends)} of your spare cash as a dividend.</p>") }
-    if std.f64.abs(b.invested) >= 0.5 { h.push("<p class='note'>You also ${if b.invested > 0.0 { "spent" } else { "raised" }} ${money(std.f64.abs(b.invested))} on tooling, testing and property.</p>") }
-    trend(mut h, g)
-}
-
-fn line(mut h: str, name: str, v: f64, total: bool) {
-    if !total && std.f64.abs(v) < 0.5 { return }
-    h.push("<tr class='${tone(v)}'><th scope='row'>$name</th><td>${money(v)}</td></tr>")
-}
-
-/// Monthly profit for two years as bars about a zero line.
-fn trend(mut h: str, g: Game) {
+    p.sub("Books for ${date(g.turn - 1)}")
+    p.open(.Books)
+    for (name, v) in [
+        ("Car sales", b.sales), ("Materials", 0.0 - b.materials), ("Wages", 0.0 - b.wages), ("Factories", 0.0 - b.factories),
+        ("Showrooms", 0.0 - b.offices), ("Shipping", 0.0 - b.shipping), ("Advertising", 0.0 - b.adverts),
+        ("Research", 0.0 - b.research), ("Loan interest", 0.0 - b.interest), ("Tax", 0.0 - b.tax),
+    ] {
+        if std.f64.abs(v) >= 0.5 { p.add(.Line { name: name.clone(), value: v }) }
+    }
+    p.open(.BooksTotal)
+    p.add(.Line { name: "Profit", value: b.profit() })
+    p.close(.BooksTotal)
+    p.close(.Books)
+    if b.dividends >= 0.5 { p.note("Shareholders took ${money(b.dividends)} of your spare cash as a dividend.") }
+    if std.f64.abs(b.invested) >= 0.5 { p.note("You also ${if b.invested > 0.0 { "spent" } else { "raised" }} ${money(std.f64.abs(b.invested))} on tooling, testing and property.") }
     if g.turn < 2 { return }
     let top = 1.0
     for v in g.history { top = std.f64.max(top, std.f64.abs(v)) }
-    h.push("<figure class='trend'><figcaption>Profit, last two years</figcaption><svg viewBox='0 0 240 72' role='img' aria-label='Monthly profit. Best month in either direction ${money(top)}.' preserveAspectRatio='none'><path class='zero' d='M0 36H240'/>")
-    for i in 0..g.history.len() {
-        let v = g.history[i]
-        let size = std.f64.abs(v) / top * 34.0
-        if size < 0.5 { continue }
-        let y = if v > 0.0 { 36.0 - size } else { 36.0 }
-        h.push("<rect class='${tone(v)}' x='${i * 10 + 1}' width='8' y='${y.to_i64()}' height='${(size + 0.5).to_i64()}'/>")
-    }
-    h.push("</svg></figure>")
+    p.add(.Trend { months: g.history, top: top })
 }
 
 // ---- Office -----------------------------------------------------------------------------------
 
-fn standings(mut h: str, g: Game) {
+fn standings(mut p: Page, g: Game) {
     let mine = total_sold(g)
     let all = mine
     for r in g.rivals { all += r.sold }
     if all <= 0.0 { return }
-    h.push("<h2>Cars sold last month</h2><table class='rank'><tbody>")
-    h.push("<tr class='me'><th scope='row'>${firm_name(g)}</th><td>${whole(mine)}</td><td><meter min='0' max='100' value='${(mine / all * 100.0).to_i64()}' aria-label='Share of sales'></meter></td></tr>")
+    p.sub("Cars sold last month")
+    p.open(.Standings)
+    p.add(.Standing { name: firm_name(g), sold: mine, share: (mine / all * 100.0).to_i64(), mine: true })
     for i in 0..RIVALS {
-        if g.rivals[i].stage == WAITING { continue }
-        if g.rivals[i].stage == BANKRUPT {
-            h.push("<tr><th scope='row'>${RIVAL[i]}</th><td colspan='2'>Bankrupt, ${date(g.rivals[i].closed)}</td></tr>")
+        let r = g.rivals[i]
+        if r.stage == WAITING { continue }
+        if r.stage == BANKRUPT {
+            p.add(.Gone { name: RIVAL[i].clone(), when: date(r.closed) })
             continue
         }
-        let n = g.rivals[i].sold
-        h.push("<tr><th scope='row'>${RIVAL[i]}</th><td>${whole(n)}</td><td><meter min='0' max='100' value='${(n / all * 100.0).to_i64()}' aria-label='Share of sales'></meter></td></tr>")
+        p.add(.Standing { name: RIVAL[i].clone(), sold: r.sold, share: (r.sold / all * 100.0).to_i64(), mine: false })
     }
-    h.push("</tbody></table>")
+    p.close(.Standings)
 }
 
-fn office_panel(mut h: str, g: Game) {
+fn office_panel(mut p: Page, g: Game) {
     let y = g.year()
-    heading(mut h, "Office")
-    standings(mut h, g)
-    h.push("<h2>Your models</h2>")
+    p.heading("Office")
+    standings(mut p, g)
+    p.sub("Your models")
     let any = false
     for m in g.models { if m.stage != EMPTY { any = true } }
-    if !any { h.push("<p class='note'>Nothing on the books yet.</p>") } else {
-        h.push("<table class='models'><thead><tr><th scope='col'>Model</th><th scope='col'>Sold</th><th scope='col'>Wanted</th><th scope='col'>Stock</th></tr></thead><tbody>")
+    if !any { p.note("Nothing on the books yet.") } else {
+        p.open(.Models)
         for m in g.models {
             if m.stage == EMPTY { continue }
-            h.push("<tr><th scope='row'>${model_name(m)}<small>${KIND[m.design.kind]}, ${money(m.price)}</small></th>")
-            if m.stage == PROTOTYPE { h.push("<td colspan='3'>Prototype</td>") } else { h.push("<td>${whole(m.sold)}</td><td>${whole(m.wanted)}</td><td>${whole(m.stock)}</td>") }
-            h.push("</tr>")
+            p.add(.ModelRow { name: model_name(m), about: "${KIND[m.design.kind]}, ${money(m.price)}", sold: m.sold, wanted: m.wanted, stock: m.stock, prototype: m.stage == PROTOTYPE })
         }
-        h.push("</tbody></table>")
+        p.close(.Models)
     }
-    h.push("<h2>Pay</h2>")
-    slider(mut h, "Assembler, per month", "${money(salary(y) * g.wage.to_f64() / 100.0)}", OP_WAGE, 0, 60, 150, 5, g.wage.to_i64())
-    h.push("<p class='note'>${if g.strike > 0 { "On strike. Offer at least ${money(salary(y))} to end it." } else if g.wage < 95 { "Below the going rate of ${money(salary(y))}. Expect a strike." } else { "The going rate is ${money(salary(y))}." }}</p>")
-    h.push("<h2>Bank</h2><dl class='facts'>")
-    fact(mut h, "Owed", money(g.loan))
-    fact(mut h, "Credit limit", money(credit_limit(g)))
-    fact(mut h, "Interest each month", money(g.loan * 0.006))
-    h.push("</dl><div class='row'>")
+    p.sub("Pay")
+    p.slider("Assembler, per month", money(salary(y) * g.wage.to_f64() / 100.0), OP_WAGE, 0, 60, 150, 5, g.wage.to_i64())
+    p.note(if g.strike > 0 { "On strike. Offer at least ${money(salary(y))} to end it." } else if g.wage < 95 { "Below the going rate of ${money(salary(y))}. Expect a strike." } else { "The going rate is ${money(salary(y))}." })
+    p.sub("Bank")
+    p.open(.Facts)
+    p.fact("Owed", money(g.loan))
+    p.fact("Credit limit", money(credit_limit(g)))
+    p.fact("Interest each month", money(g.loan * 0.006))
+    p.close(.Facts)
+    p.open(.Row)
     let step = loan_step(g)
-    button(mut h, "", OP_LOAN, 1, 0, g.loan < credit_limit(g) - 0.5, "Borrow ${money(std.f64.min(step, std.f64.max(credit_limit(g) - g.loan, 0.0)))}")
-    button(mut h, "", OP_LOAN, -1, 0, g.loan > 0.5 && g.cash > 0.0, if g.loan > 0.5 { "Repay ${money(std.f64.min(step, g.loan))}" } else { "Nothing to repay" })
-    h.push("</div>")
-    h.push("<h2>Shareholders</h2>")
+    p.button(.Normal, OP_LOAN, 1, 0, g.loan < credit_limit(g) - 0.5, "Borrow ${money(std.f64.min(step, std.f64.max(credit_limit(g) - g.loan, 0.0)))}")
+    p.button(.Normal, OP_LOAN, -1, 0, g.loan > 0.5 && g.cash > 0.0, if g.loan > 0.5 { "Repay ${money(std.f64.min(step, g.loan))}" } else { "Nothing to repay" })
+    p.close(.Row)
+    p.sub("Shareholders")
     if y < PAYOUT_FROM {
-        h.push("<p class='note'>They will leave all your cash in the company until ${PAYOUT_FROM.to_i64()}. After that, they expect dividends.</p>")
+        p.note("They will leave all your cash in the company until ${PAYOUT_FROM.to_i64()}. After that, they expect dividends.")
     } else {
-        h.push("<dl class='facts'>")
-        fact(mut h, "Cash they leave you", money(reserve(g, year_at(g.turn - 1))))
-        fact(mut h, "Last dividend", money(g.last.dividends))
-        h.push("</dl><p class='note'>Each month they take ${percent(PAYOUT)} of any cash above that. Spend it on the company first, or lose it.</p>")
+        p.open(.Facts)
+        p.fact("Cash they leave you", money(reserve(g, year_at(g.turn - 1))))
+        p.fact("Last dividend", money(g.last.dividends))
+        p.close(.Facts)
+        p.note("Each month they take ${percent(PAYOUT)} of any cash above that. Spend it on the company first, or lose it.")
     }
 }
 
 // ---- Laboratory -------------------------------------------------------------------------------
 
-fn lab_panel(mut h: str, g: Game) {
+fn lab_panel(mut p: Page, g: Game) {
     let y = g.year()
-    heading(mut h, "Laboratory")
+    p.heading("Laboratory")
     let staff: u32 = 0
     for n in g.staff { staff += n }
-    h.push("<p class='sum'>${whole(staff.to_f64())} ${plural(staff.to_u64(), "scientist", "scientists")} at ${money(scientist(y))} each: <b>${money(staff.to_f64() * scientist(y))}</b> a month</p>")
+    p.stress(.Sum, "${whole(staff.to_f64())} ${plural(staff.to_u64(), "scientist", "scientists")} at ${money(scientist(y))} each: ", money(staff.to_f64() * scientist(y)), " a month")
     for f in 0..FIELDS {
         let level = g.tech[f]
-        h.push("<div class='field'><h2>${FIELD[f]}</h2><p>You can build <b>${TECH[f][level]}</b></p>")
-        if level >= TOP_LEVEL { h.push("<p class='note'>Nothing left to discover.</p></div>"); continue }
+        p.open(.Field)
+        p.sub(FIELD[f].clone())
+        p.stress(.Plain, "You can build ", TECH[f][level].clone(), "")
+        if level >= TOP_LEVEL {
+            p.note("Nothing left to discover.")
+            p.close(.Field)
+            continue
+        }
         let goal = research_goal(level, y)
         let done = std.f64.min(g.points[f] / goal, 1.0)
-        h.push("<p>Next: ${TECH[f][level + 1]}</p><progress max='100' value='${(done * 100.0).to_i64()}' aria-label='Progress'></progress>")
+        p.say("Next: ${TECH[f][level + 1]}")
+        p.add(.Progress { value: (done * 100.0).to_i64() })
         let eta = if g.staff[f] == 0 { "Nobody assigned" } else {
             let months = std.f64.ceil((goal - g.points[f]) / g.staff[f].to_f64()).to_u64()
             if months < 24 { "About $months ${plural(months, "month", "months")}" } else { "About ${months / 12} years" }
         }
-        slider(mut h, eta, "${g.staff[f]} ${plural(g.staff[f].to_u64(), "scientist", "scientists")}", OP_STAFF, f.to_i32(), 0, 60, 1, g.staff[f].to_i64())
-        if (level.to_f64() + 1.0) > frontier(y) + 1.2 { h.push("<p class='note'>Years ahead of its time, so progress is slow.</p>") }
-        h.push("</div>")
+        p.slider(move eta, "${g.staff[f]} ${plural(g.staff[f].to_u64(), "scientist", "scientists")}", OP_STAFF, f.to_i32(), 0, 60, 1, g.staff[f].to_i64())
+        if (level.to_f64() + 1.0) > frontier(y) + 1.2 { p.note("Years ahead of its time, so progress is slow.") }
+        p.close(.Field)
     }
 }
 
 // ---- Drawing board ----------------------------------------------------------------------------
 
-fn design_panel(mut h: str, g: Game) {
+fn design_panel(mut p: Page, g: Game) {
     let y = g.year()
     let d = g.draft
-    heading(mut h, "Drawing board")
-    choice(mut h, "Type", OP_DRAFT, 0, KIND, d.kind, { k => kind_open(k, d.tech[1]) })
-    if !kind_open(3, d.tech[1]) { h.push("<p class='note'>Compacts become possible with a streamlined steel body.</p>") }
-    choice(mut h, "Front", OP_DRAFT, 1, FRONT, d.front, { _ => true })
-    choice(mut h, "Cabin", OP_DRAFT, 2, MID, d.mid, { _ => true })
-    choice(mut h, "Rear", OP_DRAFT, 3, REAR, d.rear, { _ => true })
-    paint_box(mut h, d, OP_DRAFT, 4, y, true)
+    p.heading("Drawing board")
+    choice(mut p, "Type", OP_DRAFT, 0, KIND, d.kind, { k => kind_open(k, d.tech[1]) })
+    if !kind_open(3, d.tech[1]) { p.note("Compacts become possible with a streamlined steel body.") }
+    choice(mut p, "Front", OP_DRAFT, 1, FRONT, d.front, { _ => true })
+    choice(mut p, "Cabin", OP_DRAFT, 2, MID, d.mid, { _ => true })
+    choice(mut p, "Rear", OP_DRAFT, 3, REAR, d.rear, { _ => true })
+    paint_box(mut p, d, OP_DRAFT, 4, y, true)
     let ways = finishes(y)
-    if ways > 1 { choice(mut h, "Finish", OP_DRAFT, 11, FINISH[..ways], d.finish, { _ => true }) }
-    else { h.push("<p class='note'>Varnish is brushed on by hand and dries for weeks. Only dark shades last.</p>") }
-    h.push("<h2>Parts</h2>")
+    if ways > 1 { choice(mut p, "Finish", OP_DRAFT, 11, FINISH[..ways], d.finish, { _ => true }) }
+    else { p.note("Varnish is brushed on by hand and dries for weeks. Only dark shades last.") }
+    p.sub("Parts")
     for f in 0..FIELDS {
-        if g.tech[f] > 0 { slider(mut h, FIELD[f], TECH[f][d.tech[f]], OP_DRAFT, f.to_i32() + 5, 0, g.tech[f].to_i64(), 1, d.tech[f].to_i64()) }
+        if g.tech[f] > 0 { p.slider(FIELD[f].clone(), TECH[f][d.tech[f]].clone(), OP_DRAFT, f.to_i32() + 5, 0, g.tech[f].to_i64(), 1, d.tech[f].to_i64()) }
     }
     // With nothing to choose between yet, say what is fitted and leave the slider out.
-    h.push("<dl class='facts'>")
-    for f in 0..FIELDS { if g.tech[f] == 0 { fact(mut h, FIELD[f], TECH[f][0]) } }
-    h.push("</dl>")
+    p.open(.Facts)
+    for f in 0..FIELDS { if g.tech[f] == 0 { p.fact(FIELD[f].clone(), TECH[f][0].clone()) } }
+    p.close(.Facts)
     let ahead = false
     for t in d.tech { if t.to_f64() > frontier(y) + 0.3 { ahead = true } }
-    h.push("<p class='note'>${if ahead { "Parts ahead of their time are expensive until the trade catches up." } else { "The laboratory opens up better parts." }}</p>")
+    p.note(if ahead { "Parts ahead of their time are expensive until the trade catches up." } else { "The laboratory opens up better parts." })
     let cost = tooling(d, y)
-    h.push("<footer class='deal'><dl>")
-    fact(mut h, "Parts per car", money(material(d, y)))
-    fact(mut h, "Labour per car", money(labour(d, y)))
-    fact(mut h, "Usual price for a ${kind_word(d.kind)}", money(usual_price(d.kind, y)))
-    h.push("</dl>")
+    p.open(.Deal)
+    p.open(.Facts)
+    p.fact("Parts per car", money(material(d, y)))
+    p.fact("Labour per car", money(labour(d, y)))
+    p.fact("Usual price for a ${kind_word(d.kind)}", money(usual_price(d.kind, y)))
+    p.close(.Facts)
     let room = free_slot(g).is_some()
-    button(mut h, "main", OP_BUILD, 0, 0, room && g.cash >= cost, if !room { "Retire a model first" } else if g.cash < cost { "Prototype needs ${money(cost)}" } else { "Build prototype, ${money(cost)}" })
-    h.push("</footer>")
+    p.button(.Main, OP_BUILD, 0, 0, room && g.cash >= cost, if !room { "Retire a model first" } else if g.cash < cost { "Prototype needs ${money(cost)}" } else { "Build prototype, ${money(cost)}" })
+    p.close(.Deal)
 }
 
 // ---- Test track -------------------------------------------------------------------------------
 
-fn test_panel(mut h: str, g: Game) {
+fn test_panel(mut p: Page, g: Game) {
     let y = g.year()
-    heading(mut h, "Test track")
+    p.heading("Test track")
     let any = false
     for m in g.models { if m.stage != EMPTY { any = true } }
     if !any {
-        h.push("<p>There is no car to drive yet.</p><div class='row'><button type='button' class='main' data-a='1,3,0'>Go to the drawing board</button></div>")
+        p.say("There is no car to drive yet.")
+        p.open(.Row)
+        p.button(.Main, OP_SCREEN, 3, 0, true, "Go to the drawing board")
+        p.close(.Row)
         return
     }
-    h.push("<fieldset class='pick cars'><legend>Car</legend><div>")
+    p.add(.Pick { legend: "Car", name: "car", cars: true })
     for i in 0..SLOTS {
         let m = g.models[i]
         if m.stage == EMPTY { continue }
-        h.push("<label><input type='radio' name='car' data-a='8,$i,0'")
-        if g.slot.to_u64() == i { h.push(" checked") }
-        h.push("><span>${model_name(m)}</span></label>")
+        p.add(.PickOne { label: model_name(m), deed: Deed { op: OP_SLOT, a: i.to_i32() }, picked: g.slot.to_u64() == i, on: true })
     }
-    h.push("</div></fieldset>")
+    p.add(.PickEnd)
     let slot = g.slot.to_i32()
     let m = g.models[g.slot]
     if m.stage == EMPTY { return }
     let q = quality(m.design, g.turn)
     if m.tested == 1 {
-        h.push("<p class='verdict'>${verdict(q)}</p><div class='ratings'>")
+        p.stress(.Verdict, verdict(q), "", "")
+        p.open(.Ratings)
         let r = ratings(m.design, y)
-        for i in 0..r.len() {
-            h.push("<div><span id='r$i'>${RATING[i]}</span><meter min='0' max='100' value='${r[i].to_i64()}' aria-labelledby='r$i'></meter><b>${r[i].to_i64()}</b></div>")
-        }
-        h.push("</div><p class='note'>The mark at 50 is what buyers expect in ${1908 + g.turn / 12}. It moves up every year.</p>")
+        for i in 0..r.len() { p.add(.Mark { name: RATING[i].clone(), id: "r$i", value: r[i].to_i64() }) }
+        p.close(.Ratings)
+        p.note("The mark at 50 is what buyers expect in ${1908 + g.turn / 12}. It moves up every year.")
     } else {
         let cost = test_price(y)
-        h.push("<p>Nobody has driven it hard yet. A test shows how it rates, and finds faults before your customers do.</p><div class='row'>")
-        button(mut h, if m.stage == PROTOTYPE { "main" } else { "" }, OP_TEST, slot, 0, g.cash >= cost, if g.cash >= cost { "Run the tests, ${money(cost)}" } else { "Tests need ${money(cost)}" })
-        h.push("</div>")
+        p.say("Nobody has driven it hard yet. A test shows how it rates, and finds faults before your customers do.")
+        p.open(.Row)
+        p.button(if m.stage == PROTOTYPE { .Main } else { .Normal }, OP_TEST, slot, 0, g.cash >= cost, if g.cash >= cost { "Run the tests, ${money(cost)}" } else { "Tests need ${money(cost)}" })
+        p.close(.Row)
     }
-    h.push("<h2>Price</h2>")
+    p.sub("Price")
     let usual = usual_price(m.design.kind, y)
     let unit = material(m.design, y) + labour(m.design, y) * g.wage.to_f64() / 100.0
     let step: i64 = if usual < 2000.0 { 5 } else if usual < 10000.0 { 25 } else { 100 }
     let lo = (unit * 0.8).to_i64() / step * step
     let hi = (std.f64.max(usual * 1.8, unit * 1.7)).to_i64() / step * step
     let price = std.num.clamp(m.price.to_i64(), lo, hi)
-    slider(mut h, "List price", money(m.price), OP_PRICE, slot, lo, hi, step, price)
-    h.push("<dl class='facts'>")
-    fact(mut h, "Costs you to build", money(unit))
-    fact(mut h, "Left per car", money(m.price - unit))
-    fact(mut h, "Usual price for a ${kind_word(m.design.kind)}", money(usual))
+    p.slider("List price", money(m.price), OP_PRICE, slot, lo, hi, step, price)
+    p.open(.Facts)
+    p.fact("Costs you to build", money(unit))
+    p.fact("Left per car", money(m.price - unit))
+    p.fact("Usual price for a ${kind_word(m.design.kind)}", money(usual))
     if m.stage == ON_SALE {
-        fact(mut h, "Sold last month", whole(m.sold))
-        fact(mut h, "In stock", whole(m.stock))
-        fact(mut h, "Sold in all", whole(m.total))
+        p.fact("Sold last month", whole(m.sold))
+        p.fact("In stock", whole(m.stock))
+        p.fact("Sold in all", whole(m.total))
     }
-    h.push("</dl>")
+    p.close(.Facts)
     let coat = paint_price(m.design, y)
-    paint_box(mut h, m.design, OP_REPAINT, slot, y, g.cash >= coat)
-    h.push("<p class='note'>${if paints(m.design) >= MAX_COLORS { "That is as many colours as the paint shop can handle." } else { "Adding a colour costs ${money(coat)}. Dropping one is free." }}</p><div class='row'>")
+    paint_box(mut p, m.design, OP_REPAINT, slot, y, g.cash >= coat)
+    p.note(if paints(m.design) >= MAX_COLORS { "That is as many colours as the paint shop can handle." } else { "Adding a colour costs ${money(coat)}. Dropping one is free." })
+    p.open(.Row)
     if m.stage == PROTOTYPE {
-        button(mut h, if m.tested == 1 { "main" } else { "" }, OP_LAUNCH, slot, 0, true, if m.tested == 1 { "Put on sale" } else { "Put on sale untested" })
-        button(mut h, "quiet", OP_RETIRE, slot, 0, true, "Scrap prototype")
+        p.button(if m.tested == 1 { .Main } else { .Normal }, OP_LAUNCH, slot, 0, true, if m.tested == 1 { "Put on sale" } else { "Put on sale untested" })
+        p.button(.Quiet, OP_RETIRE, slot, 0, true, "Scrap prototype")
     } else {
-        button(mut h, "quiet", OP_RETIRE, slot, 0, true, "Retire model")
+        p.button(.Quiet, OP_RETIRE, slot, 0, true, "Retire model")
     }
-    h.push("</div>")
+    p.close(.Row)
     if m.stage == ON_SALE {
         let built = false
         for l in g.lands { if l.line.to_u64() == g.slot.to_u64() + 1 && l.workers > 0 { built = true } }
-        if !built { h.push("<p class='alert'>No factory is building this car. <button type='button' class='link' data-a='1,5,0'>Assign a line and hire</button></p>") }
+        if !built { p.add(.Alert { text: "No factory is building this car.", label: "Assign a line and hire", deed: Deed { op: OP_SCREEN, a: 5 } }) }
     }
 }
 
@@ -595,82 +504,87 @@ fn verdict(q: f64) -> str {
 
 // ---- World ------------------------------------------------------------------------------------
 
-fn land_panel(mut h: str, g: Game) {
+fn land_panel(mut p: Page, g: Game) {
     let y = g.year()
     let id = g.land.to_i32()
     let l = g.lands[g.land]
-    heading(mut h, PLACE[g.land])
-    // Small screens have no room for names on the map.
-    h.push("<label class='choose narrow'><span>Territory</span><select data-r='10'>")
-    for i in 0..LANDS { h.push("<option value='$i'${if g.land.to_u64() == i { " selected" } else { "" }}>${PLACE[i]}</option>") }
-    h.push("</select></label>")
-    h.push("<dl class='facts'>")
+    p.heading(PLACE[g.land].clone())
+    p.add(.Choose { label: "Territory", op: OP_LAND, a: .None, narrow: true })
+    for i in 0..LANDS { p.add(.ChooseOne { label: PLACE[i].clone(), value: i, picked: g.land.to_u64() == i }) }
+    p.add(.ChooseEnd)
+    p.open(.Facts)
     if g.turn > 0 {
-        fact(mut h, "Cars bought here last month", whole(l.market))
-        fact(mut h, "Yours", "${whole(l.sold)}, ${percent(l.share)}")
+        p.fact("Cars bought here last month", whole(l.market))
+        p.fact("Yours", "${whole(l.sold)}, ${percent(l.share)}")
     } else {
         let n = 0.0
         for k in 0..KINDS { n += appetite(g.turn, g.land.to_u64(), k.to_u8()) }
-        fact(mut h, "Possible buyers this month", whole(n))
+        p.fact("Possible buyers this month", whole(n))
     }
-    h.push("</dl><h2>Showrooms</h2><div class='count'>")
+    p.close(.Facts)
+    p.sub("Showrooms")
+    p.open(.Count)
     let shop = office_price(l.offices, y)
-    button(mut h, "", OP_OFFICE, id, -1, l.offices > 0, "Close one")
-    h.push("<b>${l.offices}</b>")
-    button(mut h, "", OP_OFFICE, id, 1, l.offices < MAX_OFFICES && g.cash >= shop, if l.offices >= MAX_OFFICES { "All open" } else if g.cash >= shop { "Open, ${money(shop)}" } else { "Needs ${money(shop)}" })
-    h.push("</div><p class='note'>${if l.offices == 0 { "Without a showroom nobody here can buy your cars." } else { "Within reach of ${percent(coverage(l.offices))} of buyers. Rent is ${money(office_rent(y) * l.offices.to_f64())} a month." }}</p>")
-    slider(mut h, "Local price", if l.markup == 0 { "List price" } else if l.markup > 0 { "${l.markup}% above list" } else { "${0 - l.markup}% below list" }, OP_MARKUP, id, -30, 50, 5, l.markup.to_i64())
+    p.button(.Normal, OP_OFFICE, id, -1, l.offices > 0, "Close one")
+    p.add(.Number { text: "${l.offices}" })
+    p.button(.Normal, OP_OFFICE, id, 1, l.offices < MAX_OFFICES && g.cash >= shop, if l.offices >= MAX_OFFICES { "All open" } else if g.cash >= shop { "Open, ${money(shop)}" } else { "Needs ${money(shop)}" })
+    p.close(.Count)
+    p.note(if l.offices == 0 { "Without a showroom nobody here can buy your cars." } else { "Within reach of ${percent(coverage(l.offices))} of buyers. Rent is ${money(office_rent(y) * l.offices.to_f64())} a month." })
+    p.slider("Local price", if l.markup == 0 { "List price" } else if l.markup > 0 { "${l.markup}% above list" } else { "${0 - l.markup}% below list" }, OP_MARKUP, id, -30, 50, 5, l.markup.to_i64())
 
-    h.push("<h2>Factory</h2>")
+    p.sub("Factory")
     if l.factory == 0 {
-        h.push("<p class='note'>No factory. Cars sold here are shipped in at ${money(freight(y))} each.</p>")
+        p.note("No factory. Cars sold here are shipped in at ${money(freight(y))} each.")
     } else {
-        h.push("<label class='choose'><span>Building</span><select data-r='13,$id'><option value='0'${if l.line == 0 { " selected" } else { "" }}>Nothing</option>")
+        p.add(.Choose { label: "Building", op: OP_LINE, a: .Some(id), narrow: false })
+        p.add(.ChooseOne { label: "Nothing", value: 0, picked: l.line == 0 })
         for i in 0..SLOTS {
             let m = g.models[i]
             if m.stage != ON_SALE { continue }
-            h.push("<option value='${i + 1}'${if l.line.to_u64() == i + 1 { " selected" } else { "" }}>${model_name(m)}</option>")
+            p.add(.ChooseOne { label: model_name(m), value: i + 1, picked: l.line.to_u64() == i + 1 })
         }
-        h.push("</select></label>")
-        slider(mut h, "Assemblers", whole(l.workers.to_f64()), OP_WORKERS, id, 0, capacity(l.factory).to_i64(), std.num.max(capacity(l.factory).to_i64() / 100, 1), l.workers.to_i64())
+        p.add(.ChooseEnd)
+        p.slider("Assemblers", whole(l.workers.to_f64()), OP_WORKERS, id, 0, capacity(l.factory).to_i64(), std.num.max(capacity(l.factory).to_i64() / 100, 1), l.workers.to_i64())
         if l.line == 0 {
-            h.push("<p class='note'>${if g.serials == 0 { "Design a car and put it on sale to give this line something to build." } else { "This line is idle. Put a model on sale, then choose it here." }}</p>")
+            p.note(if g.serials == 0 { "Design a car and put it on sale to give this line something to build." } else { "This line is idle. Put a model on sale, then choose it here." })
         } else {
             let m = g.models[l.line - 1]
-            h.push("<dl class='facts'>")
-            fact(mut h, "Will build this month", whole(output(g, g.land.to_u64())))
-            fact(mut h, "Buyers wanted last month", whole(m.wanted))
-            fact(mut h, "In stock", whole(m.stock))
-            fact(mut h, "Wages", money(l.workers.to_f64() * salary(y) * g.wage.to_f64() / 100.0))
-            h.push("</dl>")
+            p.open(.Facts)
+            p.fact("Will build this month", whole(output(g, g.land.to_u64())))
+            p.fact("Buyers wanted last month", whole(m.wanted))
+            p.fact("In stock", whole(m.stock))
+            p.fact("Wages", money(l.workers.to_f64() * salary(y) * g.wage.to_f64() / 100.0))
+            p.close(.Facts)
         }
     }
-    h.push("<div class='row'>")
+    p.open(.Row)
     if l.factory < MAX_FACTORY {
         let site = site_price(l.factory + 1, y)
         let label = if l.factory == 0 { "Build a factory" } else { "Enlarge to ${whole(capacity(l.factory + 1).to_f64())} places" }
-        button(mut h, "", OP_FACTORY, id, 1, g.cash >= site, "$label, ${money(site)}")
+        p.button(.Normal, OP_FACTORY, id, 1, g.cash >= site, "$label, ${money(site)}")
     }
-    if l.factory > 0 { button(mut h, "quiet", OP_FACTORY, id, -1, true, if l.factory == 1 { "Sell for ${money(site_price(1, y) / 3.0)}" } else { "Downsize" }) }
-    h.push("</div>")
+    if l.factory > 0 { p.button(.Quiet, OP_FACTORY, id, -1, true, if l.factory == 1 { "Sell for ${money(site_price(1, y) / 3.0)}" } else { "Downsize" }) }
+    p.close(.Row)
 }
 
 // ---- Advertising ------------------------------------------------------------------------------
 
-fn ads_panel(mut h: str, g: Game) {
+fn ads_panel(mut p: Page, g: Game) {
     let y = g.year()
-    heading(mut h, "Advertising")
+    p.heading("Advertising")
     let n: u64 = 0
     for c in g.media { n += c.to_u64() }
-    h.push("<p class='sum'>Spending <b>${money(n.to_f64() * advert_price(y))}</b> a month</p>")
-    h.push("<div class='ratings'><div><span id='fame'>Buyers who know your name</span><meter min='0' max='100' value='${(g.brand * 100.0).to_i64()}' aria-labelledby='fame'></meter><b>${(g.brand * 100.0).to_i64()}</b></div></div>")
+    p.stress(.Sum, "Spending ", money(n.to_f64() * advert_price(y)), " a month")
+    p.open(.Fame)
+    p.add(.Mark { name: "Buyers who know your name", id: "fame", value: (g.brand * 100.0).to_i64() })
+    p.close(.Fame)
     for c in 0..MEDIA {
         let r = reach_of(c, y)
         if r < 0.05 { continue }
         let word = if r > 1.1 { "The whole country is listening" } else if r > 0.8 { "Reaches nearly everyone" } else if r > 0.5 { "Reaches many" } else { "Reaches a few" }
-        slider(mut h, MEDIUM[c], if g.media[c] == 0 { "None" } else { money(g.media[c].to_f64() * advert_price(y)) }, OP_MEDIA, c.to_i32(), 0, 5, 1, g.media[c].to_i64())
-        h.push("<p class='note'>$word.</p>")
+        p.slider(MEDIUM[c].clone(), if g.media[c] == 0 { "None" } else { money(g.media[c].to_f64() * advert_price(y)) }, OP_MEDIA, c.to_i32(), 0, 5, 1, g.media[c].to_i64())
+        p.note("$word.")
     }
-    if y < 1922.0 { h.push("<p class='note'>Radio and television have yet to arrive.</p>") }
-    h.push("<p class='note'>Fame builds slowly and fades when you stop. Several media beat one big campaign.</p>")
+    if y < 1922.0 { p.note("Radio and television have yet to arrive.") }
+    p.note("Fame builds slowly and fades when you stop. Several media beat one big campaign.")
 }
