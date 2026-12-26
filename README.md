@@ -2,7 +2,8 @@
 
 A car company game in the spirit of *Detroit* (Impressions, 1994), written in [Blood](https://blood-lang.org).
 Start in January 1908 with a brick shed and $60,000. Design cars, test them, price them, build them and sell them
-around the world for a hundred years against three rivals.
+around the world for a hundred years against three rivals. Rivals can go bankrupt, and new makers arrive to take their
+place.
 
 This is a first playable prototype.
 
@@ -56,7 +57,6 @@ blood test        # bots play the game to check it can be won and lost
 - Supply routes. Stock is shared between territories, and cars sold where you have no factory pay freight.
 - More than one line per factory.
 - Rivals run on simpler books than yours: they can go bankrupt, but they pay no tax and never borrow.
-- Nobody replaces a rival that goes under.
 - Sound, and more than one player.
 
 ## Credits

@@ -116,7 +116,7 @@ test "shareholders wait until 1920 for a dividend" {
     assert g.last.dividends > 0.0
 }
 
-test "a rival six months in the red goes under for good" {
+test "a rival six months in the red goes under" {
     let g = new_game(7, 1)
     g.cash = 1.0e12
     g.rivals[0].cash = -1.0e9
@@ -128,6 +128,13 @@ test "a rival six months in the red goes under for good" {
     let told = false
     for n in g.news { if n.code == NEWS_RIVAL_BUST && n.a == 0 { told = true } }
     assert told
+    // The Office and the World screen count the same cars in the month it closes.
+    let sold = total_sold(g)
+    let all = sold
+    for r in g.rivals { all += r.sold }
+    let market = 0.0
+    for l in g.lands { market += l.market }
+    assert g.rivals[0].sold > 0.0 && std.f64.abs(all - market) < 0.001
     end_month(mut g)
     // Its buyers go to whoever is left.
     assert g.rivals[0].sold == 0.0 && g.rivals[1].sold > before
@@ -152,8 +159,51 @@ test "the trade keeps learning when every rival is gone" {
     for _ in 0..GRACE { end_month(mut g) }
     for r in g.rivals { assert r.closed > 0 }
     assert g.tech[0] == 0
-    for _ in 0..360u32 { end_month(mut g) }
+    // Before 1926, so no newcomer has arrived to do the learning.
+    for _ in 0..205u32 { end_month(mut g) }
+    for r in g.rivals { assert r.closed > 0 }
     assert g.tech[0] > 0 && g.tech[0] < TOP_LEVEL
+}
+
+test "newcomers fill empty places one at a time, each in its era" {
+    for seed in [7u32, 7919, 15838] {
+        let g = new_game(seed, 1)
+        g.cash = 1.0e12
+        for r in 0..RIVALS { g.rivals[r].cash = -1.0e9 }
+        for _ in 0..GRACE { end_month(mut g) }
+        let came: u32 = 0
+        let last: u32 = 0
+        while g.turn < LAST_TURN {
+            let firms = g.firms
+            // Dividends would otherwise drain an idle company.
+            g.cash = 1.0e12
+            end_month(mut g)
+            if g.firms == firms { continue }
+            came += 1
+            let now = g.turn - 1
+            assert year_at(now) >= STARTS[g.firms - 1]
+            assert last == 0 || now >= last + APART
+            last = now
+            let told = false
+            for n in g.news { if n.code == NEWS_NEWCOMER && n.a == g.firms - 1 { told = true } }
+            assert told
+            for r in g.rivals { if r.firm == g.firms - 1 { assert r.closed == 0 && r.sold == 0.0 } }
+            end_month(mut g)
+            for r in g.rivals { if r.firm == g.firms - 1 { assert r.sold > 0.0 } }
+        }
+        assert came >= 3
+    }
+}
+
+test "nobody new arrives while all three places are taken" {
+    let g = new_game(7, 1)
+    while g.turn < LAST_TURN {
+        for r in 0..RIVALS { g.rivals[r].cash = 1.0e12 }
+        g.cash = 1.0e12
+        end_month(mut g)
+    }
+    assert g.firms == 3
+    for r in 0..RIVALS { assert g.rivals[r].firm.to_u64() == r }
 }
 
 test "losses in the past year are set against tax" {
