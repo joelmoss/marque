@@ -43,6 +43,9 @@ static int asked_from, asked_count;
 
 // Only notes that someone is listening. The next frame tells them everything.
 static accesskit_tree_update *on_start(void *u) { (void)u; atomic_store(&wanted, true); return NULL; }
+#if !defined(__APPLE__) && !defined(_WIN32)
+static void on_stop(void *u) { (void)u; atomic_store(&wanted, false); }
+#endif
 
 static void on_ask(accesskit_action_request *r, void *u) {
     (void)u;
@@ -76,7 +79,7 @@ void mq_read_open(uint64_t sdl_window) {
     adapter = accesskit_windows_subclassing_adapter_new((HWND)SDL_GetPointerProperty(p, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL), on_start, NULL, on_ask, NULL);
 #else
     (void)p;
-    adapter = accesskit_unix_adapter_new(on_start, NULL, on_ask, NULL, NULL, NULL);
+    adapter = accesskit_unix_adapter_new(on_start, NULL, on_ask, NULL, on_stop, NULL);
 #endif
 }
 

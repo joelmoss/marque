@@ -36,7 +36,7 @@ jobs:
           mkdir -p "$HOME/.blood/bin" && cd "$HOME/.blood/bin"
           gh release download "v$BLOOD" -R anomalyco/blood -p '${{ matrix.archive }}' -p SHA256SUMS.txt
           grep '${{ matrix.archive }}' SHA256SUMS.txt | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)
-          case '${{ matrix.archive }}' in *.zip) unzip -q '${{ matrix.archive }}' ;; *) tar -xzf '${{ matrix.archive }}' ;; esac
+          case '${{ matrix.archive }}' in *.zip) "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf '${{ matrix.archive }}' ;; *) tar -xzf '${{ matrix.archive }}' ;; esac
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: tools/vendor.sh
       - run: blood pkg fetch

@@ -17,15 +17,23 @@ get() { # url, sha256, file
   curl -fsSL --retry 3 -o "$work/$3" "$1"
   [ "$(sum "$work/$3")" = "$2" ] || { echo "$3 is not the file it should be" >&2; exit 1; }
 }
+unpack() { # zip, folder
+  mkdir -p "$2"
+  case "$(uname -s)" in
+    # Git Bash may lack unzip, but Windows has its own tar, which reads zip files.
+    MINGW*|MSYS*) "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$1" -C "$2" ;;
+    *) unzip -qo "$1" -d "$2" ;;
+  esac
+}
 wgpu() { # name, sha256
   get "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU/wgpu-$1-release.zip" "$2" wgpu.zip
-  unzip -qo "$work/wgpu.zip" -d "$work/wgpu"
+  unpack "$work/wgpu.zip" "$work/wgpu"
   cp "$work"/wgpu/include/webgpu/*.h "$into/include/webgpu/"
 }
 sdl() { get "https://github.com/libsdl-org/SDL/releases/download/release-$SDL/$1" "$2" "$1"; }
 
 get "https://github.com/AccessKit/accesskit-c/releases/download/$ACCESS/accesskit-c-$ACCESS.zip" 648da01c966ad94aef91d15b3af3ffb1f988c137368608b441e3ca4e949cc186 access.zip
-unzip -qo "$work/access.zip" -d "$work"
+unpack "$work/access.zip" "$work"
 access=$work/accesskit-c-$ACCESS
 [ "$(uname -sm)" = "Linux aarch64" ] || cp "$access/include/accesskit.h" "$into/include/"
 
@@ -79,7 +87,7 @@ case "$(uname -s)-$(uname -m)" in
     cp "$access/lib/windows/x86_64/msvc/shared/accesskit.dll" "$access/lib/windows/x86_64/msvc/shared/accesskit.lib" "$into/lib/"
     cp "$work/wgpu/lib/wgpu_native.dll.lib" "$into/lib/wgpu_native.lib"
     sdl "SDL3-devel-$SDL-VC.zip" 8e2abf2c6a0d91593b1cc9af6da5368f916da7fc8defae1bb1921247ba30954b
-    unzip -qo "$work/SDL3-devel-$SDL-VC.zip" -d "$work"
+    unpack "$work/SDL3-devel-$SDL-VC.zip" "$work"
     cp "$work/SDL3-$SDL"/include/SDL3/*.h "$into/include/SDL3/"
     cp "$work/SDL3-$SDL"/lib/x64/SDL3.dll "$work/SDL3-$SDL"/lib/x64/SDL3.lib "$into/lib/"
     ;;
