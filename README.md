@@ -90,6 +90,10 @@ tools/desktop.sh test         # checks the desktop layout, keys, saves and speec
 - Music, and more than one player.
 - Screen reader support on 64-bit ARM Linux, which AccessKit has no build for.
 
+## Licence
+
+[MIT](LICENSE). Desktop builds contain other people's work, listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+
 ## Credits
 
 [Overpass](https://github.com/RedHatOfficial/Overpass) typeface, SIL Open Font License 1.1. Map data from

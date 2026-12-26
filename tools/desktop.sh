@@ -16,6 +16,8 @@ if [ "${1:-}" = test ]; then
   exec blood test marque.app
 fi
 
+# Handing out a build means handing these out with it.
+texts="LICENSE THIRD-PARTY-NOTICES.txt web/OFL.txt"
 case "$(uname -s)" in
   Darwin)
     app=dist/Marque.app/Contents
@@ -23,7 +25,7 @@ case "$(uname -s)" in
     mkdir -p "$app/MacOS/lib" "$app/Resources" dist/icon.iconset
     blood build marque.app.main --release -o "$app/MacOS/marque"
     cp app/vendor/lib/*.dylib "$app/MacOS/lib/"
-    cp web/OFL.txt "$app/Resources/"
+    cp $texts "$app/Resources/"
     cp app/Info.plist "$app/"
     for s in 16 32 128 256 512; do
       sips -z $s $s app/icon.png --out dist/icon.iconset/icon_${s}x$s.png >/dev/null
@@ -38,12 +40,12 @@ case "$(uname -s)" in
   Linux)
     rm -rf dist/Marque && mkdir -p dist/Marque
     blood build marque.app.main --release -o dist/Marque/marque
-    cp web/OFL.txt app/icon.png dist/Marque/
+    cp $texts app/icon.png dist/Marque/
     ;;
   *)
     rm -rf dist/Marque && mkdir -p dist/Marque
     blood build marque.app.main --release -o dist/Marque/marque.exe
-    cp app/vendor/lib/*.dll web/OFL.txt dist/Marque/
+    cp app/vendor/lib/*.dll $texts dist/Marque/
     ;;
 esac
 echo "ok: dist/"
