@@ -22,6 +22,8 @@ pub struct Table {
     saves: Saves
     /// What the menu has to say about the last thing done there.
     told: str = ""
+    /// Whether the player knows that the game cannot be saved, and what leaving would cost.
+    warned: bool = false
     picture: Picture
     renderer: Renderer
     ink: Ink
@@ -116,11 +118,37 @@ pub fn Table.event(mut t: Table, from: Event) -> bool needs { Win, Reader } {
     true
 }
 
-/// Saves the game being played, or forgets one that is over.
-fn Table.save(mut t: Table) needs { Win, std.sys.Fs } {
+/// Seconds between tries at a save that keeps failing.
+const RETRY: f32 = 5.0
+
+/// Saves the game being played, or forgets one that is over. Returns false, leaving the game marked
+/// as unsaved, when it could not be written.
+fn Table.save(mut t: Table) -> bool needs { Win, std.sys.Fs } {
+    if t.game.phase == 1 && !write_game(t.folder, .None, t.game) {
+        t.desk.changed = true
+        t.settled = 0.0 - RETRY
+        return false
+    }
+    if t.game.phase > 1 && t.folder != "" { let _ = try { std.sys.Fs.remove("${t.folder}${file_of(.None)}")?; true } catch { _ => false } }
     t.desk.changed = false
-    if t.game.phase == 1 { let _ = write_game(t.folder, .None, t.game) }
-    else if t.game.phase > 1 && t.folder != "" { let _ = try { std.sys.Fs.remove("${t.folder}${file_of(.None)}")?; true } catch { _ => false } }
+    t.warned = false
+    true
+}
+
+/// Opens the menu to say that the game cannot be saved.
+fn Table.warn(mut t: Table) {
+    t.warned = true
+    t.told = "Your game could not be saved. Is the disk full? If you leave it now, you will lose what you have done since it last saved."
+    t.desk.menu = true
+    t.desk.running = false
+    t.desk.turn_page()
+}
+
+/// Whether the game on the table can be put away: it is saved, or the player has been warned.
+fn Table.can_leave(mut t: Table) -> bool needs { Win, std.sys.Fs } {
+    if t.save() || t.warned { return true }
+    t.warn()
+    false
 }
 
 /// Puts another game on the table.
@@ -128,6 +156,8 @@ fn Table.take_up(mut t: Table, move g: marque.Game) {
     t.game = move g
     t.desk.menu = false
     t.desk.running = false
+    t.desk.changed = false
+    t.warned = false
     t.desk.turn_page()
 }
 
@@ -141,12 +171,12 @@ fn Table.orders(mut t: Table) -> bool needs { Win, std.sys.Fs } {
             marque.OP_START => t.desk.perform(mut t.game, marque.Deed { op: marque.OP_START, a: (std.perf.now_ns() & 0x3FFFFFFF).to_i32() })
             marque.OP_NOTICE => if read_game(t.folder, .None) is .Some(g) { t.take_up(move g) }
             OP_MENU => {
-                t.save()
-                t.saves = read_saves(t.folder)
                 t.told = ""
                 t.desk.menu = true
                 t.desk.running = false
                 t.desk.turn_page()
+                if !t.save() { t.warn() }
+                t.saves = read_saves(t.folder)
             }
             OP_RESUME => {
                 t.desk.menu = false
@@ -157,16 +187,20 @@ fn Table.orders(mut t: Table) -> bool needs { Win, std.sys.Fs } {
                 t.saves = read_saves(t.folder)
             }
             OP_FETCH => if read_game(t.folder, .Some(o.a.to_u64())) is .Some(g) {
-                t.take_up(move g)
-                t.desk.changed = true
+                if t.can_leave() {
+                    t.take_up(move g)
+                    t.desk.changed = true
+                }
             } else { t.told = "That saved game could not be read." }
             OP_PASTE => {
                 let text: Vec<u8> = Vec.with_capacity(16384)
                 for _ in 0..16384u64 { text.push(0) }
                 let n = Win.paste(mut text)
                 if game_from_text(std.text.from_utf8_slice(text.view_of()[..n]) ?? "") is .Some(g) {
-                    t.take_up(move g)
-                    t.desk.changed = true
+                    if t.can_leave() {
+                        t.take_up(move g)
+                        t.desk.changed = true
+                    }
                 } else { t.told = "There is no saved game on the clipboard, or it is from another version." }
             }
             OP_FULL => t.settings.full = if o.a < 0 { !t.settings.full } else { o.a == 1 }
@@ -176,13 +210,12 @@ fn Table.orders(mut t: Table) -> bool needs { Win, std.sys.Fs } {
                 t.settings.volume = o.a.to_u8()
                 t.desk.noise = .Some(.Press)
             }
-            OP_LEAVE => {
-                t.save()
+            OP_LEAVE => if t.can_leave() {
                 t.take_up(move marque.Game {})
                 t.saves = read_saves(t.folder)
                 if t.saves.auto != "" { t.game.notice = 1 }
             }
-            OP_QUIT => stay = false
+            OP_QUIT => if t.can_leave() { stay = false }
             _ => {}
         }
     }
@@ -192,7 +225,7 @@ fn Table.orders(mut t: Table) -> bool needs { Win, std.sys.Fs } {
     }
     if t.desk.noise is .Some(n) { sound(n, t.settings.volume) }
     t.desk.noise = .None
-    if t.settled > SETTLE { t.save() }
+    if t.settled > SETTLE && !t.save() && !t.warned { t.warn() }
     stay
 }
 
@@ -242,7 +275,7 @@ pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, Read
     let open = true
     while open {
         let e = Event {}
-        while Win.next(0, mut e) != 0 { if !t.event(e) { open = false } }
+        while Win.next(0, mut e) != 0 { if !t.event(e) { t.desk.order(OP_QUIT) } }
         let a = Asked {}
         while Reader.next(mut a) != 0 { t.desk.answer(mut t.game, a) }
         if !t.orders() { open = false }
@@ -257,8 +290,8 @@ pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, Read
         last = now
 
         if Gpu.lost() != 0 {
-            if t.desk.changed { t.save() }
-            Win.alert("The graphics driver stopped working, so Marque has to close. Your game is saved.")
+            let kept = !t.desk.changed || t.save()
+            Win.alert(if kept { "The graphics driver stopped working, so Marque has to close. Your game is saved." } else { "The graphics driver stopped working, so Marque has to close. Your last few actions could not be saved." })
             break
         }
         let to = if size.px_w > 0 && size.px_h > 0 { Gpu.acquire() } else { 0 }
@@ -266,7 +299,7 @@ pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, Read
             // Covered or minimised: wait for something to happen rather than spin.
             missed += 1
             if frames > 0 && missed > 200 { break }
-            if Win.next(50, mut e) != 0 { if !t.event(e) { open = false } }
+            if Win.next(50, mut e) != 0 { if !t.event(e) { t.desk.order(OP_QUIT) } }
             continue
         }
         t.frame(to, size, dt, false)
@@ -288,7 +321,7 @@ pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, Read
             Win.cursor(want)
         }
     }
-    if t.desk.changed { t.save() }
+    if t.desk.changed && !t.warned { let _ = t.save() }
     let wrong = fault()
     Reader.close()
     Win.close()

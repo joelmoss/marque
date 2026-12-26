@@ -146,6 +146,53 @@ test "a saved game carries on exactly where it stopped" {
     }
 }
 
+test "a game that cannot be saved is not thrown away without a warning" {
+    provide { std.sys.Host, Gpu, Win } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        for op in [OP_LEAVE, OP_QUIT, OP_FETCH] {
+            let t = table(move going())
+            // A slot to load, in a folder that then goes away.
+            let folder = "${dir.path()}/saves$op/"
+            std.sys.Fs.create_dir(folder)?
+            assert write_game(folder, .Some(0), marque.new_game(1, 0))
+            t.settle_in(folder)
+            t.desk.changed = true
+            assert t.save() && !t.desk.changed
+            t.desk.end_month(mut t.game)
+            let cash = t.game.cash
+            if op != OP_FETCH { t.folder = "${dir.path()}/gone/" } else { t.folder = folder.clone() }
+            if op == OP_FETCH { std.sys.Fs.remove("${folder}current.marque")?; std.sys.Fs.create_dir("${folder}current.marque")? }
+            t.desk.order(op)
+            assert t.orders()
+            assert t.game.cash == cash && t.game.phase == 1
+            assert t.desk.changed && t.desk.menu && t.told != ""
+            // Having been told, the player may go.
+            t.desk.order(op)
+            assert t.orders() == (op != OP_QUIT)
+            assert op == OP_QUIT || t.game.cash != cash
+        }
+    }
+}
+
+test "a save that fails is tried again once there is room" {
+    provide { std.sys.Host, Gpu, Win } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let t = table(move going())
+        t.folder = "${dir.path()}/later/"
+        t.desk.changed = true
+        t.settled = SETTLE + 0.1
+        assert t.orders()
+        assert t.desk.changed && t.desk.menu && t.warned
+        std.sys.Fs.create_dir(t.folder)?
+        t.settled = SETTLE + 0.1
+        assert t.orders()
+        assert !t.desk.changed && !t.warned
+        assert read_game(t.folder, .None).is_some()
+    }
+}
+
 test "a game copied from a browser is taken up, and other text is not" {
     provide { std.sys.Host, Win } {
         let dir = std.test.TempDir.new()?
