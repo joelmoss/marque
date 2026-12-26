@@ -1,0 +1,716 @@
+/// Cars. A design and its body technology pick proportions for the period; the same few surfaces
+/// then draw everything from a 1908 tourer to a modern saloon. x runs forwards, y up, in metres.
+namespace marque
+
+@derive(Copy)
+pub struct Shape {
+    pub era: u64
+    pub kind: u8
+    pub open: bool
+    /// Separate mudguards and running boards.
+    pub winged: bool
+    pub front: f32
+    pub back: f32
+    pub half: f32
+    pub sill: f32
+    pub waist: f32
+    pub nose_mid: f32
+    pub round: f32
+    pub nose: f32
+    pub tail: f32
+    pub crown: f32
+    pub fin: f32
+    pub axle_f: f32
+    pub axle_r: f32
+    pub wheel: f32
+    pub tyre: f32
+    pub track: f32
+    pub cowl: f32
+    pub roof_f: f32
+    pub roof_r: f32
+    pub glass_r: f32
+    pub roof: f32
+    pub cabin: f32
+    pub tops: [f32; 7]
+    pub topy: [f32; 7]
+    pub plans: [f32; 5]
+    pub planw: [f32; 5]
+}
+
+//                                 1908  1919  1934  1949  1962  1976  1990  2003
+const LENGTH_F: [f32; 8] =        [1.42, 1.72, 2.05, 2.32, 2.45, 2.18, 2.25, 2.28]
+const LENGTH_R: [f32; 8] =        [1.45, 1.75, 2.25, 2.68, 2.75, 2.35, 2.35, 2.42]
+const HALF: [f32; 8] =            [0.62, 0.70, 0.78, 0.94, 0.98, 0.87, 0.89, 0.93]
+const SILL: [f32; 8] =            [0.56, 0.48, 0.36, 0.27, 0.25, 0.24, 0.21, 0.22]
+const NOSE_Y: [f32; 8] =          [1.02, 1.08, 1.02, 0.90, 0.80, 0.71, 0.70, 0.78]
+const COWL_Y: [f32; 8] =          [1.08, 1.14, 1.12, 1.01, 0.91, 0.92, 0.96, 1.02]
+const DECK_Y: [f32; 8] =          [1.12, 1.16, 1.02, 0.95, 0.89, 0.94, 1.02, 1.10]
+const TAIL_Y: [f32; 8] =          [1.12, 1.14, 0.62, 0.84, 0.83, 0.90, 0.96, 1.02]
+const ROUND: [f32; 8] =           [6.0, 5.0, 2.9, 3.0, 5.5, 8.0, 3.8, 4.2]
+const NOSE_P: [f32; 8] =          [30.0, 26.0, 14.0, 6.5, 14.0, 16.0, 5.6, 6.2]
+const TAIL_P: [f32; 8] =          [16.0, 12.0, 3.2, 4.5, 11.0, 13.0, 5.0, 5.6]
+const AXLE_F: [f32; 8] =          [1.18, 1.42, 1.58, 1.46, 1.52, 1.34, 1.36, 1.42]
+const AXLE_R: [f32; 8] =          [-1.18, -1.38, -1.42, -1.46, -1.44, -1.26, -1.34, -1.42]
+const WHEEL: [f32; 8] =           [0.41, 0.39, 0.37, 0.36, 0.35, 0.31, 0.32, 0.35]
+const TYRE: [f32; 8] =            [0.09, 0.12, 0.16, 0.18, 0.19, 0.19, 0.21, 0.24]
+const COWL_X: [f32; 8] =          [0.42, 0.55, 0.62, 0.78, 0.82, 0.78, 1.02, 1.08]
+const ROOF_F: [f32; 8] =          [0.36, 0.44, 0.34, 0.26, 0.26, 0.10, 0.14, 0.14]
+const ROOF_R: [f32; 8] =          [-1.24, -1.40, -1.12, -0.98, -1.00, -1.04, -0.96, -1.06]
+const GLASS_R: [f32; 8] =         [-1.36, -1.58, -1.76, -1.58, -1.52, -1.54, -1.74, -1.92]
+const ROOF_Y: [f32; 8] =          [2.02, 1.86, 1.66, 1.56, 1.38, 1.35, 1.40, 1.46]
+const CABIN: [f32; 8] =           [0.97, 0.93, 0.84, 0.78, 0.80, 0.82, 0.76, 0.76]
+
+pub fn shape_of(d: Design) -> Shape {
+    let e = d.tech[1].to_u64()
+    let winged = e <= 2
+    let half = HALF[e]
+    let s = Shape {
+        era: e, kind: d.kind, open: d.mid == 0, winged
+        front: LENGTH_F[e], back: 0.0 - LENGTH_R[e], half, sill: SILL[e]
+        waist: mix(SILL[e], COWL_Y[e], 0.56), nose_mid: 0.5
+        round: ROUND[e], nose: NOSE_P[e], tail: TAIL_P[e]
+        crown: if winged { 0.05 } else { 0.035 }
+        fin: 0.0
+        axle_f: AXLE_F[e], axle_r: AXLE_R[e], wheel: WHEEL[e], tyre: TYRE[e], track: 0.0
+        cowl: COWL_X[e], roof_f: ROOF_F[e], roof_r: ROOF_R[e], glass_r: GLASS_R[e]
+        roof: ROOF_Y[e], cabin: CABIN[e]
+        tops: [0.0; 7], topy: [0.0; 7], plans: [0.0; 5], planw: [0.0; 5]
+    }
+    let deck = DECK_Y[e]
+    let tail_y = TAIL_Y[e]
+    let nose_y = NOSE_Y[e]
+    let cowl_y = COWL_Y[e]
+
+    match d.kind {
+        1 => {
+            s.cowl -= 0.22
+            s.roof_f -= 0.24
+            s.roof_r = s.roof_f - 0.62
+            s.glass_r = s.roof_r - 0.5
+            s.back += 0.22
+            s.axle_r += 0.08
+            s.roof -= if winged { 0.22 } else { 0.13 }
+            cowl_y -= 0.04
+            nose_y -= 0.04
+            deck -= 0.05
+        }
+        2 => {
+            let lift: f32 = if winged { 0.04 } else { 0.16 }
+            s.roof += if winged { 0.02 } else { 0.26 }
+            s.sill += lift
+            cowl_y += lift
+            nose_y += lift
+            s.waist += lift
+            s.nose_mid += lift * 0.7
+            s.wheel *= 1.08
+            s.roof_r = s.roof_f - 0.62
+            s.glass_r = s.roof_r - 0.12
+            s.back -= 0.12
+            deck = cowl_y - 0.1
+            tail_y = deck
+            s.tail = 22.0
+            s.crown = 0.02
+        }
+        3 => {
+            let k: f32 = 0.82
+            s.front *= k
+            s.back *= if winged { 0.84 } else { 0.78 }
+            s.axle_f *= k
+            s.axle_r *= k
+            s.cowl *= k
+            s.roof_f *= k
+            s.roof_r *= k
+            s.glass_r *= k
+            s.half *= 0.92
+            s.roof += 0.02
+            s.wheel *= 0.94
+        }
+        _ => {}
+    }
+    let reach: f32 = match d.front { 0 => 0.86, 1 => 1.0, _ => 1.14 }
+    s.front = s.cowl + (s.front - s.cowl) * reach
+    s.axle_f = s.cowl + (s.axle_f - s.cowl) * reach
+    match d.rear {
+        0 => {
+            if d.kind != 2 { s.back = s.glass_r + (s.back - s.glass_r) * 0.62 - 0.04 }
+            if s.axle_r - s.wheel * 1.3 < s.back { s.axle_r = s.back + s.wheel * 1.4 }
+        }
+        2 => {
+            if d.kind == 1 {
+                // Fastback: the roof runs down to the tail.
+                s.glass_r = s.back + 0.42
+            } else if d.kind != 2 && !s.open {
+                s.roof_r = s.back + 0.42
+                s.glass_r = s.back + 0.14
+            }
+            if e == 3 || e == 4 { s.fin = 0.14 }
+        }
+        _ => { if e == 3 { s.fin = 0.07 } }
+    }
+    if d.mid == 2 { s.roof += 0.12 }
+    if d.mid == 0 && winged { s.roof -= 0.12 }
+
+    s.track = if winged { s.half + (if e == 0 { 0.1 } else { 0.08 }) } else { s.half - s.tyre * 0.5 - 0.02 }
+    let run = s.front - s.cowl
+    s.tops = [s.back, s.glass_r - 0.12, s.glass_r + 0.1, 0.0, s.cowl, s.cowl + run * 0.45, s.front]
+    s.topy = [tail_y, deck, deck + 0.01, mix(deck, cowl_y, 0.5) + 0.01, cowl_y, mix(cowl_y, nose_y, 0.32), nose_y]
+    if s.tops[3] <= s.tops[2] { s.tops[3] = mix(s.tops[2], s.cowl, 0.5) }
+    if s.tops[1] <= s.back { s.tops[1] = s.back + 0.02 }
+    s.plans = [s.back, s.back * 0.6, 0.0, s.cowl, s.front]
+    s.planw = if winged {
+        let bonnet: f32 = if e == 2 { 0.5 } else { 0.58 }
+        [0.9, 1.0, 1.0, 0.92, bonnet]
+    } else {
+        [0.93, 1.0, 1.0, 0.99, 0.93]
+    }
+    s
+}
+
+/// How far a cross-section has closed up near either end: 1 along the body, 0 at the tips.
+fn closing(s: Shape, x: f32, extra: f32) -> f32 {
+    let t = if x > 0.0 { x / s.front } else { x / s.back }
+    let p = (if x > 0.0 { s.nose } else { s.tail }) * extra
+    let u = std.f32.min(t, 1.0)
+    powf(1.0 - powf(u, p), 1.0 / p)
+}
+
+fn arch(s: Shape, x: f32) -> f32 {
+    if s.winged { return 0.0 }
+    let r = s.wheel * 1.17
+    let d = std.f32.min(std.f32.abs(x - s.axle_f), std.f32.abs(x - s.axle_r))
+    if d >= r { 0.0 } else { s.wheel * 0.96 + std.f32.sqrt(r * r - d * d) }
+}
+
+fn half_at(s: Shape, x: f32) -> f32 {
+    let flare: f32 = if s.winged { 0.0 } else {
+        let a = (x - s.axle_f) / (s.wheel * 1.5)
+        let b = (x - s.axle_r) / (s.wheel * 1.5)
+        let k: f32 = match s.era { 3 => 0.0, 4 => 0.008, 5 => 0.012, _ => 0.028 }
+        k * (std.f32.exp(0.0 - a * a) + std.f32.exp(0.0 - b * b))
+    }
+    (s.half * along(s.plans, s.planw, x) + flare) * closing(s, x, 1.0)
+}
+
+fn top_at(s: Shape, x: f32) -> f32 { s.nose_mid + (along(s.tops, s.topy, x) - s.nose_mid) * closing(s, x, 1.7) }
+
+fn low_at(s: Shape, x: f32) -> f32 {
+    std.f32.max(s.nose_mid - (s.nose_mid - s.sill) * (0.9 + 0.1 * closing(s, x, 2.0)), arch(s, x))
+}
+
+/// Body skin at station `x`. `t` runs 0 at the sill to 1 on the centre line; `side` is -1 or 1.
+fn skin(s: Shape, x: f32, t: f32, side: f32) -> math.Vec3 {
+    let w = half_at(s, x)
+    let top = top_at(s, x)
+    let low = std.f32.min(low_at(s, x), top - 0.03)
+    let waist = std.f32.clamp(s.waist, low + 0.015, std.f32.max(top - 0.03, low + 0.016))
+    if t < 0.4 {
+        let k = t / 0.4
+        let tuck: f32 = if s.winged { 0.04 } else { 0.07 }
+        let u = 1.0 - k
+        return v3(x, mix(low, waist, k), side * w * (1.0 - tuck * u * u))
+    }
+    let (sn, cs) = std.f32.sin_cos((t - 0.4) / 0.6 * std.f32.HALF_PI)
+    let zz = square(cs, s.round)
+    let yy = square(sn, s.round)
+    let crown = s.crown * (1.0 - zz * zz) * closing(s, x, 1.7)
+    let fin = if s.fin > 0.0 {
+        s.fin * std.f32.smoothstep(0.0, 1.0, (x - s.glass_r) / (s.back - s.glass_r)) * powf(zz, 6.0) * yy * closing(s, x, 2.0)
+    } else { 0.0 }
+    v3(x, waist + (top - waist) * yy + crown + fin, side * w * zz)
+}
+
+/// Half width of the skin at a height, for laying trim on the flanks and ends.
+fn flank(s: Shape, x: f32, y: f32) -> f32 {
+    let w = half_at(s, x)
+    let top = top_at(s, x)
+    let low = low_at(s, x)
+    let waist = std.f32.clamp(s.waist, low + 0.015, std.f32.max(top - 0.03, low + 0.016))
+    if y > top || y < low - 0.05 { return 0.0 }
+    if y > waist { return w * powf(1.0 - powf((y - waist) / (top - waist), s.round), 1.0 / s.round) }
+    let u = 1.0 - std.f32.clamp((y - low) / (waist - low), 0.0, 1.0)
+    w * (1.0 - (if s.winged { 0.04 } else { 0.07 }) * u * u)
+}
+
+/// Furthest x where the body still covers (y, z), towards the nose or the tail.
+fn face(s: Shape, y: f32, z: f32, nose: bool) -> f32 {
+    let far = if nose { s.front } else { s.back }
+    // Start clear of the wheel arch, where the flank is cut away.
+    let near = if s.winged { far * 0.6 } else if nose { s.axle_f + s.wheel * 1.2 } else { s.axle_r - s.wheel * 1.2 }
+    for _ in 0..14u32 {
+        let mid = (far + near) * 0.5
+        if flank(s, mid, y) > std.f32.abs(z) { near = mid } else { far = mid }
+    }
+    near
+}
+
+/// A panel laid on the nose or tail, `off` proud of the skin.
+fn badge(mut m: Mesh, s: Shape, nose: bool, y0: f32, y1: f32, z0: f32, z1: f32, off: f32, mat: f32) {
+    let push = if nose { off } else { 0.0 - off }
+    m.sheet(8, 4, { i, j =>
+        let z = mix(z0, z1, i.to_f32() / 8.0)
+        let y = mix(y0, y1, j.to_f32() / 4.0)
+        v3(face(s, y, z, nose) + push, y, z)
+    }, { _, _ => mat })
+    // Close the edge so a proud panel has thickness.
+    m.sheet(8, 1, { i, j => let z = mix(z0, z1, i.to_f32() / 8.0); v3(face(s, y1, z, nose) + push * j.to_f32(), y1, z) }, { _, _ => mat })
+    m.sheet(8, 1, { i, j => let z = mix(z0, z1, i.to_f32() / 8.0); v3(face(s, y0, z, nose) + push * j.to_f32(), y0, z) }, { _, _ => mat })
+}
+
+/// A round lamp let into the nose or tail, with a rim.
+fn lens(mut m: Mesh, s: Shape, nose: bool, y: f32, z: f32, r: f32, mat: f32, rim: f32) {
+    let x = face(s, y, z, nose)
+    let k: f32 = if nose { 1.0 } else { -1.0 }
+    m.lathe(v3(x, y, z), .X, [(r * 1.18, -0.06 * k), (r * 1.18, 0.022 * k), (r * 1.06, 0.034 * k), (r, 0.022 * k)], 20, rim)
+    m.lathe(v3(x, y, z), .X, [(r, 0.02 * k), (r * 0.8, 0.036 * k), (r * 0.45, 0.05 * k), (0.001, 0.055 * k)], 20, mat)
+}
+
+/// A bumper wrapped round one end.
+fn bumper(mut m: Mesh, s: Shape, nose: bool, y: f32, h: f32, out: f32, mat: f32) {
+    let k = if nose { out } else { 0.0 - out }
+    let w = half_at(s, (if nose { s.front } else { s.back }) * 0.86) * 1.0
+    m.sheet(24, 8, { i, j =>
+        let u = i.to_f32() / 12.0 - 1.0
+        let z = square(std.f32.sin(u * std.f32.HALF_PI), 2.6) * w
+        let x = face(s, y, z * 0.985, nose)
+        let (sn, cs) = std.f32.sin_cos(j.to_f32() / 8.0 * std.f32.PI)
+        let grow = 1.0 + 0.03 * std.f32.abs(u)
+        v3(x + k * square(sn, 3.0), y + h * square(cs, 3.0), z * grow)
+    }, { _, _ => mat })
+}
+
+/// A thin line drawn on the flank from one point to another.
+fn seam(mut m: Mesh, s: Shape, x0: f32, y0: f32, x1: f32, y1: f32, w: f32, off: f32, mat: f32) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len = std.f32.max(std.f32.sqrt(dx * dx + dy * dy), 0.001)
+    let px = 0.0 - dy / len * w
+    let py = dx / len * w
+    for side in [-1.0f32, 1.0] {
+        m.sheet(14, 1, { i, j =>
+            let t = i.to_f32() / 14.0
+            let k = j.to_f32() - 0.5
+            let x = x0 + dx * t + px * k
+            let y = y0 + dy * t + py * k
+            v3(x, y, side * (flank(s, x, y) + off))
+        }, { _, _ => mat })
+    }
+}
+
+/// Stations along the body, packed towards the tips where it curves hardest.
+fn station(s: Shape, i: u64, n: u64) -> f32 {
+    let u = i.to_f32() / n.to_f32() * 2.0 - 1.0
+    let a = std.f32.abs(u)
+    let t = if a < 0.76 { a / 0.76 * 0.9 } else {
+        let k = 1.0 - (a - 0.76) / 0.24
+        1.0 - 0.1 * k * k * k * (1.0 + (1.0 - k) * 0.4)
+    }
+    if u < 0.0 { s.back * std.f32.min(t, 1.0) } else { s.front * std.f32.min(t, 1.0) }
+}
+
+/// The whole car without its wheels. `fine` 1 is for close-ups; 0 for the campus.
+pub fn car_body(mut m: Mesh, d: Design, fine: bool) {
+    let s = shape_of(d)
+    let n: u64 = if fine { 132 } else { 34 }
+    let k: u64 = if fine { 48 } else { 16 }
+    let bed0 = s.back + 0.09
+    let bed1 = s.glass_r - 0.1
+    let truck = s.kind == 2
+    let seat0 = s.glass_r + 0.12
+    let seat1 = s.cowl - 0.12
+    m.sheet(n, k, { i, j =>
+        let v = j.to_f32() / k.to_f32() * 2.0 - 1.0
+        skin(s, station(s, i, n), 1.0 - std.f32.abs(v), if v < 0.0 { -1.0 } else { 1.0 })
+    }, { i, j =>
+        let x = (station(s, i, n) + station(s, i + 1, n)) * 0.5
+        let v = std.f32.abs((j.to_f32() + 0.5) / k.to_f32() * 2.0 - 1.0)
+        let deckish = v < 0.34
+        if truck && deckish && x > bed0 && x < bed1 { SKIP }
+        else if s.open && deckish && x > seat0 && x < seat1 && !truck { SKIP }
+        else { PAINT }
+    })
+    // Underside and wheel wells.
+    m.sheet(n, 2, { i, j =>
+        let x = station(s, i, n)
+        let low = std.f32.min(low_at(s, x), top_at(s, x) - 0.03)
+        v3(x, low + 0.004, (j.to_f32() - 1.0) * half_at(s, x) * 0.93)
+    }, { _, _ => BLACK })
+    if !s.winged {
+        for x in [s.axle_f, s.axle_r] {
+            let r = s.wheel * 1.16
+            for side in [-1.0f32, 1.0] {
+                m.sheet(14, 1, { i, j =>
+                    let (sn, cs) = std.f32.sin_cos(i.to_f32() / 14.0 * std.f32.PI)
+                    v3(x + r * cs, s.wheel * 0.96 + r * sn, side * (half_at(s, x) * 0.93 - j.to_f32() * 0.42))
+                }, { _, _ => BLACK })
+            }
+        }
+    }
+    if truck { cargo_bed(mut m, s, bed0, bed1) }
+    if s.open { cockpit(mut m, s, seat0, seat1, fine) } else { cabin(mut m, s, fine) }
+    if s.winged { wings(mut m, s, fine) }
+    if fine || s.winged { trim(mut m, s, fine) }
+}
+
+fn cargo_bed(mut m: Mesh, s: Shape, x0: f32, x1: f32) {
+    let y = top_at(s, (x0 + x1) * 0.5)
+    let w = half_at(s, (x0 + x1) * 0.5) * 0.9
+    let floor = std.f32.max(s.sill + 0.22, y - 0.42)
+    let a: f32 = 0.0 - w
+    m.quad(v3(x0, floor, a), v3(x1, floor, a), v3(x1, floor, w), v3(x0, floor, w), WOOD)
+    for z in [a, w] { m.quad(v3(x0, floor, z), v3(x1, floor, z), v3(x1, y + 0.01, z), v3(x0, y + 0.01, z), BLACK) }
+    for x in [x0, x1] { m.quad(v3(x, floor, a), v3(x, floor, w), v3(x, y + 0.01, w), v3(x, y + 0.01, a), BLACK) }
+    if s.winged {
+        for z in [a, w] {
+            for h in 0..3u64 {
+                let yy = y + 0.05 + h.to_f32() * 0.14
+                m.block(v3(x0, yy, z - 0.015), v3(x1, yy + 0.1, z + 0.015), WOOD)
+            }
+        }
+        m.block(v3(x0 - 0.015, y, a), v3(x0 + 0.015, y + 0.43, w), WOOD)
+    } else {
+        for z in [a - 0.03, w + 0.03] { m.block(v3(x0, y - 0.01, z - 0.045), v3(x1, y + 0.045, z + 0.045), PAINT) }
+        m.block(v3(x0 - 0.05, y - 0.01, a), v3(x0 + 0.03, y + 0.045, w), PAINT)
+    }
+}
+
+/// Once round a rounded square, evenly spaced so corners do not eat the sides. Starts facing +x.
+fn rounded(t: f32, n: f32) -> (f32, f32) {
+    let u = std.f32.rem_euclid(t * 8.0 + 1.0, 8.0)
+    let k = u % 2.0 - 1.0
+    let (x, y) = if u < 2.0 { (1.0f32, k) } else if u < 4.0 { (0.0 - k, 1.0f32) } else if u < 6.0 { (-1.0f32, 0.0 - k) } else { (k, -1.0f32) }
+    let size = powf(powf(std.f32.abs(x), n) + powf(std.f32.abs(y), n), 1.0 / n)
+    (x / size, y / size)
+}
+
+/// Point on the glasshouse: `h` 0 at the waist to 1 at the roof edge, then `cap` closes the roof.
+fn hoop(s: Shape, h: f32, cap: f32, i: u64, n: u64) -> math.Vec3 {
+    let base = std.f32.min(top_at(s, s.cowl), top_at(s, s.glass_r)) - 0.07
+    let rim = s.roof - 0.09
+    let bow = h * h * 0.15 + h * 0.85
+    let a = mix(s.cowl, s.roof_f, bow)
+    let b = mix(s.glass_r, s.roof_r, bow)
+    let wide = mix(half_at(s, 0.0) * (if s.winged { 0.985 } else { 0.93 }), half_at(s, 0.0) * s.cabin, h * (0.7 + 0.3 * h))
+    let plan: f32 = if s.era <= 1 { 9.0 } else if s.era == 2 { 4.6 } else { 6.0 }
+    let (cs, sn) = rounded(i.to_f32() / n.to_f32(), plan)
+    let (rise, shrink) = std.f32.sin_cos(cap * std.f32.HALF_PI)
+    let k = square(shrink, 2.5)
+    let y = if cap > 0.0 { rim + 0.09 * square(rise, 2.3) } else { mix(base, rim, h) }
+    v3((a + b) * 0.5 + (a - b) * 0.5 * cs * k, y, wide * sn * k)
+}
+
+fn cabin(mut m: Mesh, s: Shape, fine: bool) {
+    let n: u64 = if fine { 128 } else { 32 }
+    let rows: [f32; 9] = [0.0, 0.3, 0.34, 0.5, 0.65, 0.8, 0.9, 0.93, 1.0]
+    let closed = s.kind == 2
+    m.sheet(n, 8, { i, j => hoop(s, rows[j], 0.0, i, n) }, { i, j =>
+        // Quarter turns: 0 faces forwards, 0.5 sideways, 1 backwards.
+        let u = (i.to_f32() + 0.5) / n.to_f32()
+        let q = 1.0 - std.f32.abs(1.0 - u * 2.0)
+        let lit = j >= 2 && j < 6
+        let pillar = (q > 0.228 && q < 0.262) || (q > 0.485 && q < 0.515 && s.kind != 1 && !closed)
+        let quarter: f32 = if closed { 0.68 } else if s.era <= 2 { 0.69 } else { 0.72 }
+        let rear_post = q > quarter && q < 0.785
+        let frame = (j == 1 || j == 6) && (s.era == 3 || s.era == 4) && q > 0.27 && q < quarter
+        if lit && !pillar && !rear_post { GLASS } else if frame { CHROME } else { PAINT }
+    })
+    m.sheet(n, 7, { i, j => hoop(s, 1.0, j.to_f32() / 7.0, i, n) }, { _, _ => PAINT })
+}
+
+fn cockpit(mut m: Mesh, s: Shape, x0: f32, x1: f32, fine: bool) {
+    let y = top_at(s, (x0 + x1) * 0.5)
+    let w = half_at(s, 0.0) * 0.86
+    let floor = s.sill + 0.12
+    let a: f32 = 0.0 - w
+    m.quad(v3(x0, floor, a), v3(x1, floor, a), v3(x1, floor, w), v3(x0, floor, w), BLACK)
+    for z in [a, w] { m.quad(v3(x0, floor, z), v3(x1, floor, z), v3(x1, y + 0.02, z), v3(x0, y + 0.02, z), LEATHER) }
+    for x in [x0, x1] { m.quad(v3(x, floor, a), v3(x, floor, w), v3(x, y + 0.02, w), v3(x, y + 0.02, a), LEATHER) }
+    let back_rest: f32 = if s.winged { 0.3 } else { 0.18 }
+    let rows: u64 = if s.kind == 1 || x1 - x0 < 1.35 { 1 } else { 2 }
+    for r in 0..rows {
+        let x = if rows == 1 { mix(x0, x1, 0.3) } else { mix(x0 + 0.12, x1 - 0.62, r.to_f32()) }
+        for z in [a * 0.5, w * 0.5] {
+            cushion(mut m, v3(x + 0.26, y - 0.2, z), v3(0.27, 0.09, w * 0.45))
+            cushion(mut m, v3(x, y - 0.02, z), v3(0.09, back_rest + 0.08, w * 0.45))
+        }
+    }
+    // Windscreen.
+    let sx = s.cowl - 0.02
+    let base = top_at(s, s.cowl) - 0.01
+    let (rise, lean) = screen_rake(s)
+    let high = base + rise
+    let ww = half_at(s, s.cowl) * 0.88
+    let metal = if s.era == 0 { BRASS } else { CHROME }
+    let b0 = v3(sx, base, 0.0 - ww)
+    let b1 = v3(sx, base, ww)
+    let t0 = v3(sx - lean, high, 0.0 - ww * 0.94)
+    let t1 = v3(sx - lean, high, ww * 0.94)
+    m.bar(b0, t0, 0.016, metal)
+    m.bar(b1, t1, 0.016, metal)
+    m.bar(t0, t1, 0.016, metal)
+    m.bar(b0, b1, 0.016, metal)
+    if !fine { return }
+    // Steering wheel on a raked column.
+    let hub = v3(sx - 0.42, y + (if s.winged { 0.2 } else { 0.1 }), a * 0.46)
+    m.bar(v3(sx - 0.05, y - 0.1, a * 0.46), hub, 0.014, metal)
+    m.sheet(28, 8, { i, j =>
+        let (sn, cs) = std.f32.sin_cos(i.to_f32() / 28.0 * std.f32.TAU)
+        let (tn, tc) = std.f32.sin_cos(j.to_f32() / 8.0 * std.f32.TAU)
+        let r = 0.18 + 0.014 * tc
+        v3(hub.x + r * cs * 0.5 + 0.014 * tn, hub.y + r * cs * 0.86, hub.z + r * sn)
+    }, { _, _ => if s.era <= 1 { WOOD } else { BLACK } })
+    // Folded hood.
+    m.lathe(v3(x0 - 0.08, y + 0.06, a), .Z, [(0.001, 0.0), (0.1, 0.02), (0.13, w * 0.4), (0.13, w * 1.6), (0.1, w * 2.0 - 0.02), (0.001, w * 2.0)], 16, BLACK)
+}
+
+/// The windscreen pane of an open car, kept apart because it is drawn see-through.
+pub fn car_screen(mut m: Mesh, d: Design) {
+    let s = shape_of(d)
+    if !s.open { return }
+    let sx = s.cowl - 0.02
+    let base = top_at(s, s.cowl) - 0.01
+    let ww = half_at(s, s.cowl) * 0.88
+    let (rise, lean) = screen_rake(s)
+    m.quad(v3(sx, base, 0.0 - ww), v3(sx, base, ww), v3(sx - lean, base + rise, ww * 0.94), v3(sx - lean, base + rise, 0.0 - ww * 0.94), CLEAR)
+}
+
+fn screen_rake(s: Shape) -> (f32, f32) { if s.winged { (0.52, 0.04) } else { (0.32, 0.3) } }
+
+fn cushion(mut m: Mesh, c: math.Vec3, h: math.Vec3) {
+    m.sheet(16, 8, { i, j =>
+        let (s1, c1) = std.f32.sin_cos(i.to_f32() / 16.0 * std.f32.TAU)
+        let (s2, c2) = std.f32.sin_cos(j.to_f32() / 8.0 * std.f32.PI)
+        v3(c.x + h.x * square(c1, 4.0) * square(s2, 4.0), c.y + h.y * square(c2, 4.0), c.z + h.z * square(s1, 4.0) * square(s2, 4.0))
+    }, { _, _ => LEATHER })
+}
+
+/// Mudguards joined by running boards.
+fn wings(mut m: Mesh, s: Shape, fine: bool) {
+    let deep: f32 = match s.era { 0 => 0.03, 1 => 0.09, _ => 0.24 }
+    let hw = match s.era { 0 => 0.15f32, 1 => 0.17, _ => 0.2 }
+    let gap: f32 = if s.era == 0 { 0.09 } else { 0.07 }
+    let step = s.sill - (if s.era == 0 { 0.2 } else { 0.12 })
+    let ni: u64 = if fine { 36 } else { 12 }
+    let nj: u64 = if fine { 18 } else { 6 }
+    for side in [-1.0f32, 1.0] {
+        for front in [true, false] {
+            let ax = if front { s.axle_f } else { s.axle_r }
+            m.sheet(ni, nj, { i, j =>
+                let t = i.to_f32() / ni.to_f32()
+                // Sweep over the wheel from the far tip, then flow into the running board.
+                let lead: f32 = if s.era == 2 { 3.05 } else { 2.75 }
+                let trail: f32 = if front { 0.55 } else { 0.2 }
+                let ang = mix(lead, trail, std.f32.min(t / 0.74, 1.0))
+                let long = if s.era == 2 { 1.0 + 0.22 * (1.0 - t) } else { 1.0 }
+                let r = s.wheel + gap + deep * 0.5
+                let (sn, cs) = std.f32.sin_cos(ang)
+                let px = 0.0 - cs * r * long
+                let py = s.wheel + sn * r
+                if t > 0.74 {
+                    let k = (t - 0.74) / 0.26
+                    let ease = k * k * (3.0 - 2.0 * k)
+                    px -= (if front { 0.4 } else { 0.16 }) * k
+                    py = mix(py, step, ease)
+                }
+                let q = j.to_f32() / nj.to_f32()
+                let (qs, qc) = std.f32.sin_cos(q * std.f32.PI)
+                let fall = deep * (1.0 - square(qs, 2.6)) * (if q > 0.5 && s.era == 2 { 1.35 } else { 1.0 })
+                let pull = 1.0 - fall / (r * 1.6)
+                let flip: f32 = if front { 1.0 } else { -1.0 }
+                v3(ax + flip * px * pull, mix(py, s.wheel, fall / r * 0.9), side * (s.track - hw * square(qc, 2.6)))
+            }, { _, _ => PAINT })
+        }
+        let r = s.wheel + gap
+        m.block(v3(s.axle_r + r * 0.8, step - 0.025, side * s.track - hw), v3(s.axle_f - r * 0.8, step + 0.008, side * s.track + hw), if s.era == 0 { WOOD } else { BLACK })
+        m.block(v3(s.axle_r, step, side * s.half * 0.9 - 0.03), v3(s.axle_f - 0.3, s.sill + 0.05, side * s.half * 0.9 + 0.03), BLACK)
+    }
+    // Chassis rails and axles.
+    m.block(v3(s.axle_r - 0.2, s.wheel - 0.02, -0.34), v3(s.axle_f + 0.15, s.sill + 0.06, 0.34), BLACK)
+    for x in [s.axle_f, s.axle_r] { m.bar(v3(x, s.wheel, 0.0 - s.track), v3(x, s.wheel, s.track), 0.03, BLACK) }
+}
+
+fn trim(mut m: Mesh, s: Shape, fine: bool) {
+    let y0 = along(s.tops, s.topy, s.front)
+    let metal = if s.era == 0 { BRASS } else { CHROME }
+    if s.winged {
+        // Upright radiator with a shell, and lamps on stalks.
+        let w = half_at(s, s.front * 0.97) * 0.98
+        let low = s.sill + 0.02
+        let high = y0 + s.crown * 0.6
+        badge(mut m, s, true, low, high - 0.03, 0.0 - w * 0.96, w * 0.96, 0.03, metal)
+        badge(mut m, s, true, low + 0.04, high - 0.11, 0.0 - w * 0.82, w * 0.82, 0.036, BLACK)
+        if fine {
+            let bars: u64 = if s.era == 2 { 14 } else { 9 }
+            for i in 0..bars {
+                let z = mix(0.0 - w * 0.78, w * 0.78, i.to_f32() / (bars - 1).to_f32())
+                badge(mut m, s, true, low + 0.05, high - 0.12, z - 0.006, z + 0.006, 0.046, metal)
+            }
+            m.lathe(v3(s.front - 0.04, high + 0.02, 0.0), .Y, [(0.03, -0.02), (0.035, 0.03), (0.02, 0.06), (0.001, 0.07)], 12, metal)
+        }
+        let r: f32 = if s.era == 0 { 0.1 } else if s.era == 1 { 0.115 } else { 0.105 }
+        let lx = s.front - (if s.era == 2 { 0.22 } else { 0.06 })
+        for side in [-1.0f32, 1.0] {
+            let lz = side * (w + (if s.era == 2 { 0.2 } else { 0.17 }))
+            let ly = high - (if s.era == 2 { 0.14 } else { 0.1 })
+            let long: f32 = if s.era == 2 { 0.34 } else { 0.16 }
+            m.lathe(v3(lx, ly, lz), .X, [(0.001, 0.0 - long), (r * 0.6, 0.0 - long * 0.8), (r * 0.95, 0.0 - long * 0.3), (r * 1.08, 0.0), (r, 0.02)], 18, metal)
+            m.lathe(v3(lx, ly, lz), .X, [(r, 0.015), (r * 0.6, 0.035), (0.001, 0.045)], 18, LAMP)
+            m.bar(v3(lx - 0.05, ly, lz), v3(lx - 0.1, s.sill, side * w * 0.9), 0.014, metal)
+            m.lathe(v3(s.back - 0.02, s.sill + 0.16, side * s.half * 0.7), .X, [(0.045, 0.06), (0.045, 0.0), (0.03, -0.02), (0.001, -0.025)], 12, TAIL)
+        }
+        if s.era >= 1 {
+            for nose in [true, false] {
+                let reach = s.wheel * (if s.era == 2 { 1.42 } else { 1.12 })
+                let x = if nose { std.f32.max(s.front, s.axle_f + reach) + 0.07 } else { std.f32.min(s.back, s.axle_r - reach) - 0.05 }
+                let bow: f32 = if nose { -0.16 } else { 0.16 }
+                m.sheet(20, 8, { i, j =>
+                    let u = i.to_f32() / 10.0 - 1.0
+                    let (sn, cs) = std.f32.sin_cos(j.to_f32() / 8.0 * std.f32.TAU)
+                    v3(x + bow * u * u + 0.018 * cs, 0.45 + 0.045 * square(sn, 3.0), u * s.track)
+                }, { _, _ => CHROME })
+                for z in [-0.36f32, 0.36] { m.bar(v3(x, 0.45, z), v3(if nose { s.axle_f } else { s.axle_r }, 0.45, z), 0.016, BLACK) }
+            }
+        }
+    } else {
+        modern_ends(mut m, s, y0)
+    }
+    if !fine { return }
+    // Doors, handles and side trim.
+    let ys = s.sill + (if s.winged { 0.06 } else { 0.1 })
+    let yw = std.f32.min(top_at(s, 0.0), top_at(s, s.cowl)) - 0.05
+    let doors: u64 = if s.kind == 1 || s.kind == 2 { 1 } else { 2 }
+    let d0 = s.cowl - (if s.winged { 0.12 } else { 0.18 })
+    let d1 = if doors == 1 { std.f32.max(s.roof_r - 0.05, d0 - 1.15) } else { std.f32.max(s.axle_r + s.wheel * 1.05, s.roof_r - 0.1) }
+    let mid = mix(d0, d1, 0.54)
+    seam(mut m, s, d0, ys, d0, yw, 0.009, 0.002, BLACK)
+    seam(mut m, s, d1, std.f32.max(ys, if doors == 2 && !s.winged { s.wheel * 2.0 } else { ys }), d1, yw, 0.009, 0.002, BLACK)
+    seam(mut m, s, d1 + (if doors == 2 && !s.winged { 0.12 } else { 0.0 }), ys, d0, ys, 0.009, 0.002, BLACK)
+    if doors == 2 { seam(mut m, s, mid, ys, mid, yw, 0.009, 0.002, BLACK) }
+    let handle = if s.era >= 6 { PAINT } else { metal }
+    let hy = yw - 0.07
+    seam(mut m, s, mid + (if doors == 2 { 0.05 } else { 0.0 - 0.02 }), hy, mid + 0.2, hy, 0.022, 0.024, handle)
+    if doors == 2 { seam(mut m, s, d1 + 0.06, hy, d1 + 0.2, hy, 0.022, 0.024, handle) }
+    if s.era == 3 || s.era == 4 {
+        let y = s.wheel * 2.13 + 0.05
+        seam(mut m, s, s.back * 0.93, y, s.front * 0.9, y - 0.01, 0.024, 0.012, CHROME)
+        seam(mut m, s, s.axle_r + s.wheel * 1.2, s.sill + 0.05, s.axle_f - s.wheel * 1.2, s.sill + 0.05, 0.05, 0.008, CHROME)
+    }
+    if s.era == 5 { seam(mut m, s, s.back * 0.95, s.waist, s.front * 0.95, s.waist, 0.05, 0.014, BLACK) }
+    if s.era >= 3 {
+        let mx = s.cowl - (if s.kind == 1 { 0.22 } else { 0.3 })
+        let my = top_at(s, mx) + 0.05
+        for side in [-1.0f32, 1.0] {
+            let c = v3(mx, my, side * (half_at(s, mx) + 0.05))
+            m.bar(v3(mx - 0.02, my - 0.09, side * half_at(s, mx) * 0.93), c, 0.014, if s.era >= 6 { BLACK } else { CHROME })
+            m.lathe(c, .X, [(0.001, 0.06), (0.034, 0.048), (0.052, 0.0), (0.05, -0.022), (0.001, -0.024)], 14, if s.era >= 6 { PAINT } else { CHROME })
+        }
+    }
+}
+
+fn modern_ends(mut m: Mesh, s: Shape, y0: f32) {
+    let w = half_at(s, s.front * 0.9)
+    let l: f32 = 0.0 - 1.0
+    let up = s.nose_mid
+    match s.era {
+        3 => {
+            badge(mut m, s, true, up - 0.02, up + 0.17, 0.0 - w * 0.56, w * 0.56, 0.012, BLACK)
+            for i in 0..4u64 {
+                let y = up - 0.01 + i.to_f32() * 0.055
+                badge(mut m, s, true, y, y + 0.022, 0.0 - w * 0.6, w * 0.6, 0.045, CHROME)
+            }
+            for side in [l, 1.0] {
+                lens(mut m, s, true, std.f32.min(up + 0.2, y0 - 0.15), side * w * 0.74, 0.088, LAMP, CHROME)
+                lens(mut m, s, false, up + 0.18, side * w * 0.82, 0.06, TAIL, CHROME)
+            }
+            bumper(mut m, s, true, up - 0.12, 0.075, 0.13, CHROME)
+            bumper(mut m, s, false, up - 0.1, 0.075, 0.12, CHROME)
+        }
+        4 => {
+            badge(mut m, s, true, up + 0.0, y0 - 0.08, 0.0 - w * 0.93, w * 0.93, 0.006, BLACK)
+            for i in 0..5u64 {
+                let y = up + 0.01 + i.to_f32() * (y0 - 0.1 - up) / 4.0
+                badge(mut m, s, true, y - 0.007, y + 0.007, 0.0 - w * 0.93, w * 0.93, 0.022, CHROME)
+            }
+            for side in [l, 1.0] {
+                lens(mut m, s, true, mix(up, y0 - 0.08, 0.5), side * w * 0.8, 0.07, LAMP, CHROME)
+                lens(mut m, s, true, mix(up, y0 - 0.08, 0.5), side * w * 0.58, 0.07, LAMP, CHROME)
+                lens(mut m, s, false, up + 0.17, side * w * 0.78, 0.065, TAIL, CHROME)
+                lens(mut m, s, false, up + 0.17, side * w * 0.56, 0.065, TAIL, CHROME)
+            }
+            bumper(mut m, s, true, up - 0.09, 0.06, 0.1, CHROME)
+            bumper(mut m, s, false, up - 0.05, 0.06, 0.1, CHROME)
+        }
+        5 => {
+            badge(mut m, s, true, up + 0.02, y0 - 0.05, 0.0 - w * 0.94, w * 0.94, 0.008, BLACK)
+            for side in [l, 1.0] {
+                badge(mut m, s, true, up + 0.025, y0 - 0.05, side * w * 0.585, side * w * 0.935, 0.016, CHROME)
+                badge(mut m, s, true, up + 0.035, y0 - 0.06, side * w * 0.605, side * w * 0.915, 0.022, LAMP)
+                badge(mut m, s, false, up + 0.12, up + 0.29, side * w * 0.5, side * w * 0.95, 0.012, TAIL)
+            }
+            bumper(mut m, s, true, up - 0.09, 0.075, 0.09, BLACK)
+            bumper(mut m, s, false, up - 0.05, 0.075, 0.09, BLACK)
+        }
+        _ => {
+            let late = s.era == 7
+            badge(mut m, s, true, s.sill + 0.07, up - 0.06, 0.0 - w * 0.62, w * 0.62, 0.004, BLACK)
+            badge(mut m, s, true, up + 0.05, up + (if late { 0.17 } else { 0.12 }), 0.0 - w * (if late { 0.42 } else { 0.32 }), w * (if late { 0.42 } else { 0.32 }), 0.006, BLACK)
+            if late { badge(mut m, s, true, up + 0.105, up + 0.12, 0.0 - w * 0.42, w * 0.42, 0.016, CHROME) }
+            for side in [l, 1.0] {
+                let ly = up + (if late { 0.108 } else { 0.09 })
+                badge(mut m, s, true, up + 0.045, up + (if late { 0.17 } else { 0.135 }), side * w * 0.52, side * w * 0.95, 0.007, GLASS)
+                for z in [0.62f32, 0.8] { lens(mut m, s, true, ly, side * w * z, if late { 0.044 } else { 0.034 }, LAMP, CHROME) }
+                badge(mut m, s, false, up + 0.2, up + (if late { 0.4 } else { 0.35 }), side * w * 0.56, side * w * 0.95, 0.008, TAIL)
+            }
+            badge(mut m, s, false, s.sill + 0.05, s.sill + 0.15, 0.0 - w * 0.7, w * 0.7, 0.006, BLACK)
+        }
+    }
+}
+
+/// One wheel centred on its hub, outer face towards +z.
+pub fn car_wheel(mut m: Mesh, d: Design, fine: bool) {
+    let s = shape_of(d)
+    let r = s.wheel
+    let t = s.tyre * 0.5
+    let seg: u64 = if fine { 40 } else { 14 }
+    let rim = r * (match s.era { 0 => 0.86, 1 => 0.76, 2 => 0.66, 3 => 0.62, 4 => 0.62, 5 => 0.66, 6 => 0.7, _ => 0.76 })
+    let o = math.Vec3.ZERO
+    m.lathe(o, .Z, [(rim, 0.0 - t * 0.86), (r * 0.95, 0.0 - t), (r, 0.0 - t * 0.6), (r, t * 0.6), (r * 0.95, t), (rim + (r - rim) * 0.35, t * 1.06), (rim, t * 0.86)], seg, RUBBER)
+    if s.era == 3 || s.era == 4 {
+        m.lathe(o, .Z, [(rim + (r - rim) * 0.62, t * 1.075), (rim + (r - rim) * (if s.era == 3 { 0.1 } else { 0.36 }), t * 1.09)], seg, WHITEWALL)
+    }
+    let metal = match s.era { 0 => WOOD, 1 => PAINT, 2 => PAINT, 3 => PAINT, 4 => CHROME, _ => ALLOY }
+    m.lathe(o, .Z, [(rim, 0.0 - t * 0.8), (rim * 0.94, 0.0 - t * 0.5), (rim * 0.93, t * 0.55), (rim * 1.01, t * 0.92)], seg, if s.era == 0 { WOOD } else if s.era <= 3 { metal } else { ALLOY })
+    if s.era <= 1 {
+        let spokes: u64 = if s.era == 0 { 12 } else { 10 }
+        for i in 0..spokes {
+            let (sn, cs) = std.f32.sin_cos(i.to_f32() / spokes.to_f32() * std.f32.TAU)
+            m.bar(v3(cs * r * 0.12, sn * r * 0.12, 0.01), v3(cs * rim * 0.96, sn * rim * 0.96, 0.0), 0.016, WOOD)
+        }
+        m.lathe(o, .Z, [(r * 0.17, -0.05), (r * 0.17, 0.03), (r * 0.12, 0.06), (r * 0.08, 0.09), (0.001, 0.095)], 18, if s.era == 0 { BRASS } else { CHROME })
+    } else if s.era <= 4 {
+        m.lathe(o, .Z, [(rim * 0.95, t * 0.3), (rim * 0.7, t * 0.6), (rim * 0.62, t * 0.62)], seg, metal)
+        m.lathe(o, .Z, [(rim * 0.64, t * 0.6), (rim * 0.6, t * 0.85), (rim * 0.4, t * 1.05), (rim * 0.15, t * 1.15), (0.001, t * 1.17)], seg, CHROME)
+    } else {
+        m.lathe(o, .Z, [(rim * 0.95, 0.0), (0.001, 0.0 - t * 0.1)], seg, BLACK)
+        let spokes: u64 = match s.era { 5 => 4, 6 => 6, _ => 5 }
+        for i in 0..spokes {
+            let a = i.to_f32() / spokes.to_f32() * std.f32.TAU
+            m.sheet(6, 4, { p, q =>
+                let k = p.to_f32() / 6.0
+                let along_r = mix(rim * 0.1, rim * 0.97, k)
+                let wide = mix(0.26, if s.era == 5 { 0.4 } else { 0.17 }, k) * rim
+                let u = q.to_f32() / 2.0 - 1.0
+                let (sn, cs) = std.f32.sin_cos(a)
+                let cross_r = u * wide
+                v3(cs * along_r - sn * cross_r, sn * along_r + cs * cross_r, t * (0.86 - 0.22 * k * (1.0 - k) * 4.0) - u * u * t * 0.35)
+            }, { _, _ => ALLOY })
+        }
+        m.lathe(o, .Z, [(rim * 0.22, t * 0.7), (rim * 0.18, t * 0.95), (0.001, t * 0.98)], 18, ALLOY)
+    }
+}
+
+/// Where the four wheels go.
+pub fn wheel_spots(d: Design) -> [math.Vec3; 4] {
+    let s = shape_of(d)
+    let l = 0.0 - s.track
+    [v3(s.axle_f, s.wheel, s.track), v3(s.axle_f, s.wheel, l), v3(s.axle_r, s.wheel, s.track), v3(s.axle_r, s.wheel, l)]
+}

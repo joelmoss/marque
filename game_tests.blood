@@ -1,0 +1,139 @@
+/// Bots play the game to check that it can be won, lost and saved.
+namespace marque
+
+/// A sensible but unimaginative owner: one good sedan, kept up to date, growing out of profit.
+priv fn manager(mut g: Game) {
+    let y = g.year()
+    let best = g.tech
+    let on_sale: u64 = 0
+    let slot: u64 = 0
+    for m in 0..SLOTS {
+        if g.models[m].stage == ON_SALE { on_sale += 1; slot = m }
+    }
+    let old = on_sale == 1 && quality(g.models[slot].design, g.turn) < 44.0
+    let d = Design { kind: 0, tech: best }
+    g.draft = d
+    if (on_sale == 0 || (old && d.tech != g.models[slot].design.tech)) && build_prototype(mut g) {
+        let fresh = g.slot.to_u64()
+        let _ = test_model(mut g, fresh)
+        if on_sale == 1 { retire(mut g, slot) }
+        let _ = launch(mut g, fresh)
+        slot = fresh
+        on_sale = 1
+    }
+    if on_sale == 0 { return }
+    let m = g.models[slot]
+    let unit = material(m.design, y) + labour(m.design, y)
+    g.models[slot].price = std.f64.max(usual_price(0, y) * 0.95, unit * 1.2)
+    let made = std.f64.max(m.wanted * 1.1 - m.stock * 0.5, 8.0)
+    let need = (made / pace(y)).to_u32() + 1
+    for l in 0..LANDS {
+        if g.lands[l].factory == 0 { continue }
+        g.lands[l].line = slot.to_u8() + 1
+        g.lands[l].workers = std.num.min(need, capacity(g.lands[l].factory))
+        if need > capacity(g.lands[l].factory) && g.cash > site_price(g.lands[l].factory + 1, y) * 1.15 {
+            let _ = raise_factory(mut g, l)
+        }
+    }
+    let cushion = 25000.0 * index(y)
+    if g.cash > cushion && need < capacity(g.lands[0].factory) {
+        let target: u64 = 0
+        for l in 0..LANDS {
+            if appetite(g.turn, l, 0) / (g.lands[l].offices.to_f64() + 1.0) > appetite(g.turn, target, 0) / (g.lands[target].offices.to_f64() + 1.0) { target = l }
+        }
+        if g.lands[target].offices < 12 { let _ = open_office(mut g, target) }
+    }
+    let staff: u32 = if g.cash > cushion * 3.0 { 8 } else if g.cash > cushion { 3 } else { 1 }
+    for f in 0..FIELDS { g.staff[f] = staff }
+    let notch: u8 = if g.cash > cushion { 2 } else { 1 }
+    g.media[0] = notch
+    if y > 1925.0 { g.media[3] = notch }
+    if y > 1952.0 { g.media[4] = notch }
+}
+
+priv fn play(seed: u32, level: u8, until: u32, bot: fn(mut Game) -> ()) -> Game {
+    let g = new_game(seed, level)
+    while g.turn < until && g.phase == 1 {
+        bot(mut g)
+        end_month(mut g)
+    }
+    g
+}
+
+/// Opens the doors, changes nothing and waits.
+priv fn sleeper(mut g: Game) {
+    if g.turn == 0 {
+        let _ = build_prototype(mut g)
+        let _ = launch(mut g, 0)
+        g.lands[0].workers = 40
+    }
+}
+
+priv fn idler(mut _g: Game) {}
+
+test "a well run company grows through wars and the Depression" {
+    for seed in [7u32, 7919, 15838] {
+        let first = play(seed, 1, 12, manager)
+        assert first.phase == 1 && first.cash > 0.0 && first.cash < 200000.0
+        let later = play(seed, 1, 400, manager)
+        assert later.phase == 1 && later.share > 0.15 && later.share < 0.7
+    }
+    assert play(7, 2, LAST_TURN, manager).phase == 3
+}
+
+test "doing nothing ends in receivership" {
+    let g = play(7, 1, LAST_TURN, idler)
+    assert g.phase == 2 && g.turn > 12 && g.turn < 60
+}
+
+test "one car and no further effort cannot last" {
+    let g = play(7, 1, LAST_TURN, sleeper)
+    assert g.phase == 2 && g.turn > 60
+}
+
+test "a car ages as the public expects more" {
+    let d = Design { tech: [1, 1, 1, 1, 1, 1] }
+    assert quality(d, 0) > quality(d, 240) && quality(d, 240) > quality(d, 480)
+}
+
+test "fuel shortages favour the thrifty car" {
+    let thrifty = Design { kind: 3, tech: [6, 5, 5, 5, 5, 3] }
+    let before: u32 = 780
+    let during: u32 = 794
+    assert !oil_crisis(before) && oil_crisis(during)
+    assert quality(thrifty, during) > quality(thrifty, before)
+}
+
+test "nothing can be bought with money the company lacks" {
+    let g = new_game(3, 1)
+    g.cash = 10.0
+    assert !build_prototype(mut g) && !raise_factory(mut g, 1) && !open_office(mut g, 0)
+    assert g.cash == 10.0 && g.lands[1].factory == 0 && g.lands[0].offices == 2
+}
+
+test "closing a factory sends its workers home and frees the line" {
+    let g = new_game(3, 1)
+    assert build_prototype(mut g) && launch(mut g, 0)
+    g.lands[0].workers = 100
+    lower_factory(mut g, 0)
+    assert g.lands[0].factory == 0 && g.lands[0].workers == 0 && g.lands[0].line == 0
+}
+
+test "borrowing stops at the credit limit and is paid back in full" {
+    let g = new_game(3, 1)
+    for _ in 0..40u32 { borrow(mut g, 1) }
+    assert g.loan == credit_limit(g) && g.cash == 100000.0
+    for _ in 0..40u32 { borrow(mut g, 0 - 1) }
+    assert g.loan == 0.0 && g.cash == 60000.0
+}
+
+test "selling below cost makes the news" {
+    let g = new_game(3, 1)
+    assert build_prototype(mut g) && test_model(mut g, 0) && launch(mut g, 0)
+    g.lands[0].workers = 40
+    g.models[0].price = 300.0
+    end_month(mut g)
+    let warned = false
+    for n in g.news { if n.code == NEWS_LOSS { warned = true } }
+    assert warned && g.models[0].sold > 0.0
+}

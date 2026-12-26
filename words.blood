@@ -1,0 +1,114 @@
+/// Names and phrases.
+namespace marque
+
+pub const FIELD: [str; 6] = ["Engine", "Body", "Suspension", "Brakes", "Safety", "Comfort"]
+pub const TECH: [[str; 8]; 6] = [
+    ["Side-valve twin", "Side-valve four", "Overhead-valve six", "Flathead V8", "High-compression V8", "Electronic ignition", "Fuel injection", "Variable valve timing"],
+    ["Carriage frame", "Closed coachwork", "Streamlined steel", "Full-width body", "Hardtop", "Folded wedge", "Wind-tunnel shell", "Sculpted shell"],
+    ["Leaf springs", "Friction dampers", "Independent front", "Coil springs", "Telescopic dampers", "Strut front end", "Multi-link rear", "Active dampers"],
+    ["Rear drums", "Four-wheel drums", "Hydraulic drums", "Servo drums", "Front discs", "Four-wheel discs", "Anti-lock", "Stability control"],
+    ["Oil lamps", "Electric lamps", "Safety glass", "Padded dash", "Seat belts", "Crumple zones", "Airbags", "Curtain airbags"],
+    ["Bench seat", "Electric starter", "Heater", "Radio", "Air conditioning", "Power windows", "Leather and CD", "Satellite navigation"],
+]
+pub const KIND: [str; 4] = ["Saloon", "Roadster", "Truck", "Compact"]
+pub const FRONT: [str; 3] = ["Short nose", "Classic", "Long nose"]
+pub const MID: [str; 3] = ["Open top", "Closed", "Tall cabin"]
+pub const REAR: [str; 3] = ["Cut tail", "Classic", "Long tail"]
+pub const RATING: [str; 7] = ["Handling", "Braking", "Acceleration", "Capacity", "Economy", "Safety", "Comfort"]
+pub const PLACE: [str; 8] = ["Eastern US", "Western US", "Latin America", "Western Europe", "Russia and the East", "Africa and Middle East", "South Asia", "East Asia and Pacific"]
+pub const RIVAL: [str; 3] = ["Halloran", "Crown and Pike", "Aurelia"]
+pub const MEDIUM: [str; 5] = ["Newspapers", "Billboards", "Magazines", "Radio", "Television"]
+pub const MONTH: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+pub const PAINTS: [str; 8] = ["Black", "Cherry", "Bottle green", "Royal blue", "Cream", "Claret", "Silver", "Mustard"]
+pub const PAINT_HEX: [u32; 8] = [0x191B1D, 0xB2221C, 0x17503A, 0x1C4486, 0xE6DCC0, 0x64142A, 0xAAB2B6, 0xDDA21E]
+
+pub fn model_name(m: Model) -> str {
+    let n = m.serial.to_u32()
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let at = (n % 26).to_u64()
+    let s = "Model ${letters[at..at + 1]}"
+    if n >= 26 { s.push_u64((n / 26 + 1).to_u64()) }
+    s
+}
+
+pub fn firm_name(g: Game) -> str {
+    let n: u64 = 0
+    while n < g.name.len() && g.name[n] != 0 { n += 1 }
+    std.text.from_utf8_slice(g.name[..n]) ?? "Your company"
+}
+
+/// Keeps printable ASCII, so the name always fits its bytes and never breaks the markup.
+pub fn set_name(mut g: Game, name: [u8]) {
+    let n: u64 = 0
+    for c in mut g.name { c = 0 }
+    for c in name {
+        if n < g.name.len() && c >= ' ' && c < 127 && c != '<' && c != '>' && c != '&' && c != '"' {
+            if n == 0 && c == ' ' { continue }
+            g.name[n] = c
+            n += 1
+        }
+    }
+}
+
+pub fn whole(n: f64) -> str {
+    let v = std.f64.floor(std.f64.abs(n) + 0.5).to_u64()
+    let s = "$v"
+    let out = if n <= -0.5 { "-" } else { "" }
+    let len = s.len()
+    for i in 0..len {
+        if i > 0 && (len - i) % 3 == 0 { out.push(",") }
+        out.push(s[i..i + 1])
+    }
+    out
+}
+
+fn one_place(v: f64) -> str {
+    let t = std.f64.floor(v * 10.0 + 0.5).to_u64()
+    "${t / 10}.${t % 10}"
+}
+
+pub fn money(n: f64) -> str {
+    let a = std.f64.abs(n)
+    let sign = if n <= -0.5 { "-" } else { "" }
+    if a >= 1.0e9 { "$sign$$${one_place(a / 1.0e9)}bn" }
+    else if a >= 1.0e6 { "$sign$$${one_place(a / 1.0e6)}m" }
+    else { "$sign$$${whole(a)}" }
+}
+
+pub fn date(turn: u32) -> str { "${MONTH[turn % 12]} ${1908 + turn / 12}" }
+
+pub fn percent(x: f64) -> str { "${(x * 100.0 + 0.5).to_u64()}%" }
+
+pub fn news_text(g: Game, n: News) -> str {
+    match n.code {
+        1 => "The laboratory has it: ${TECH[n.a][n.b]}. Fit it to your next design."
+        2 => "${TECH[n.a][n.b]} is now common knowledge. Anyone can fit it."
+        3 => "Your assemblers have walked out over pay. Nothing will be built until wages reach the going rate."
+        4 => "The strike is over and the lines are moving."
+        5 => "${model_name(g.models[n.a])} recalled. A fault that a test drive would have found has cost you money and good name."
+        6 => "${model_name(g.models[n.a])} sold out. Buyers left empty handed."
+        7 => "${RIVAL[n.a]} unveils a new ${kind_word(n.b)}."
+        8 => if n.a == 0 { "The bank has called in its money." } else { "You are out of cash. The bank will wait ${n.a} more ${plural(n.a.to_u64(), "month", "months")}." }
+        9 => "Critics call ${model_name(g.models[n.a])} dated. Time for a new design."
+        10 => "${model_name(g.models[n.a])} now costs more to build than you charge for it. Raise the price or cut its cost."
+        20 => "War in Europe. Orders from the continent collapse."
+        21 => "America enters the war. Fewer cars, more trucks."
+        22 => "The war is over. Buyers return."
+        23 => "Wall Street crashes. Demand for cars falls by more than half."
+        24 => "The banks reopen. A slow recovery begins."
+        25 => "War in Europe again. Overseas orders stop."
+        26 => "America is at war. Hardly anyone can buy a car."
+        27 => "Peace. Production lines turn back to cars."
+        28 => "Five years of savings meet a shortage of cars. Demand is booming."
+        29 => "Oil embargo. Drivers want economy above everything."
+        30 => "A second oil shock. Thrifty cars sell again."
+        _ => "Fuel prices ease and demand recovers."
+    }
+}
+
+/// News that should stop the calendar when months are running by themselves.
+pub fn is_big(n: News) -> bool { n.code != NEWS_RIVAL_MODEL && n.code != NEWS_SOLD_OUT && n.code != NEWS_STRIKE_OVER }
+
+fn kind_word(k: u8) -> str { match k { 0 => "saloon", 1 => "roadster", 2 => "truck", _ => "compact" } }
+
+pub fn plural(n: u64, one: str, many: str) -> str { if n == 1 { one.clone() } else { many.clone() } }

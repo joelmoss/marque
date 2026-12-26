@@ -1,0 +1,610 @@
+/// The four places the game looks at: the works, the studio, the test road and the world map.
+/// `build_scene` makes the geometry; `frame` places the camera, the moving parts and the labels.
+namespace marque
+
+pub const CAMPUS: u8 = 0
+pub const STUDIO: u8 = 1
+pub const ROAD: u8 = 2
+pub const MAP: u8 = 3
+
+pub const SCREEN_HQ: u8 = 0
+pub const SCREEN_OFFICE: u8 = 1
+pub const SCREEN_LAB: u8 = 2
+pub const SCREEN_DESIGN: u8 = 3
+pub const SCREEN_TEST: u8 = 4
+pub const SCREEN_MAP: u8 = 5
+pub const SCREEN_ADS: u8 = 6
+
+pub fn scene_of(g: Game) -> u8 {
+    if g.phase == 0 { return STUDIO }
+    match g.screen { 3 => STUDIO, 4 => ROAD, 5 => MAP, _ => CAMPUS }
+}
+
+/// The newest car on sale, or whatever is on the drawing board before there is one.
+pub fn flagship(g: Game) -> Design {
+    let best = g.draft
+    let when: u32 = 0
+    for m in g.models {
+        if m.stage == ON_SALE && m.launched >= when { best = m.design; when = m.launched }
+    }
+    best
+}
+
+fn shown(g: Game) -> Design {
+    if g.phase == 0 { return Design { kind: 1, front: 2, mid: 0, rear: 1, color: g.livery, tech: [3, 3, 3, 3, 3, 3] } }
+    if g.screen == SCREEN_TEST && g.models[g.slot].stage != EMPTY { return g.models[g.slot].design }
+    if g.screen == SCREEN_DESIGN { return g.draft }
+    flagship(g)
+}
+
+fn works(g: Game) -> u8 {
+    let top: u8 = 0
+    for l in g.lands { top = std.num.max(top, l.factory) }
+    top
+}
+
+fn tower_floors(g: Game) -> u64 { 3 + g.turn.to_u64() / 110 }
+
+/// Changes whenever the geometry has to be rebuilt.
+pub fn scene_key(g: Game) -> u32 {
+    let scene = scene_of(g)
+    let d = shown(g)
+    let k: u32 = 2166136261
+    k = stir(k, scene.to_u32())
+    if scene != MAP {
+        k = stir(k, d.kind.to_u32() + d.front.to_u32() * 8 + d.mid.to_u32() * 64 + d.rear.to_u32() * 512 + d.tech[1].to_u32() * 4096)
+    }
+    if scene == CAMPUS {
+        k = stir(k, works(g).to_u32())
+        k = stir(k, tower_floors(g).to_u32())
+    }
+    if scene == MAP {
+        for l in g.lands { k = stir(k, l.factory.to_u32() * 64 + l.offices.to_u32()) }
+    }
+    k
+}
+
+@overflow(wrap)
+fn stir(k: u32, v: u32) -> u32 { (k ^ v) * 16777619 }
+
+pub struct Parts { pub list: Vec<u32> }
+
+fn Parts.close(mut p: Parts, m: Mesh) {
+    let start: u32 = 0
+    for i in 0..p.list.len() / 2 { start += p.list[i * 2 + 1] }
+    p.list.push(start)
+    p.list.push(m.count() - start)
+}
+
+pub fn build_scene(g: Game, mut m: Mesh, mut p: Parts) {
+    let d = shown(g)
+    match scene_of(g) {
+        0 => {
+            campus(mut m, g)
+            p.close(m)
+            car_body(mut m, d, false)
+            for (i, at) in wheel_pairs(d) {
+                m.place(at.x, at.y, at.z, if i % 2 == 1 { std.f32.PI } else { 0.0 })
+                car_wheel(mut m, d, false)
+            }
+            m.place(0.0, 0.0, 0.0, 0.0)
+            p.close(m)
+            smoke(mut m, g)
+            p.close(m)
+        }
+        3 => {
+            world(mut m, g)
+            p.close(m)
+            m.quad(v3(-160.0, -0.62, -110.0), v3(160.0, -0.62, -110.0), v3(160.0, -0.62, 110.0), v3(-160.0, -0.62, 110.0), SEA)
+            p.close(m)
+        }
+        s => {
+            m.quad(v3(-300.0, 0.0, -300.0), v3(300.0, 0.0, -300.0), v3(300.0, 0.0, 300.0), v3(-300.0, 0.0, 300.0), FLOOR)
+            p.close(m)
+            car_body(mut m, d, true)
+            p.close(m)
+            car_wheel(mut m, d, true)
+            p.close(m)
+            car_screen(mut m, d)
+            p.close(m)
+            if s == ROAD {
+                roadside(mut m)
+                p.close(m)
+            }
+        }
+    }
+}
+
+fn wheel_pairs(d: Design) -> [(u64, math.Vec3); 4] {
+    let w = wheel_spots(d)
+    [(0, w[0]), (1, w[1]), (2, w[2]), (3, w[3])]
+}
+
+// ---- The works --------------------------------------------------------------------------------
+
+fn hash(i: u64) -> f32 {
+    let x = std.f32.sin(i.to_f32() * 12.9898 + 4.1) * 43758.547
+    x - std.f32.floor(x)
+}
+
+fn tree(mut m: Mesh, x: f32, z: f32, h: f32, round: bool) {
+    m.lathe(v3(x, 0.0, z), .Y, [(0.32, 0.0), (0.22, h * 0.4)], 6, WOOD)
+    if round {
+        m.lathe(v3(x, h * 0.25, z), .Y, [(0.1, 0.0), (h * 0.24, h * 0.12), (h * 0.31, h * 0.32), (h * 0.24, h * 0.54), (h * 0.1, h * 0.68), (0.01, h * 0.7)], 9, LEAF)
+    } else {
+        m.lathe(v3(x, h * 0.18, z), .Y, [(0.1, 0.0), (h * 0.2, h * 0.05), (h * 0.12, h * 0.4), (0.01, h * 0.9)], 8, LEAF)
+    }
+}
+
+/// One bay of the factory: brick walls, tall windows and a north-light roof.
+fn hall(mut m: Mesh, x0: f32, x1: f32, z0: f32, z1: f32, h: f32) {
+    m.block_capped(v3(x0, 0.0, z0), v3(x1, h, z1), BRICK, ROOF)
+    let teeth: u64 = 6
+    let step = (z1 - z0) / teeth.to_f32()
+    for i in 0..teeth {
+        let a = z0 + step * i.to_f32()
+        let b = a + step
+        let r = h + 3.0
+        m.quad(v3(x0, h, a), v3(x1, h, a), v3(x1, r, b), v3(x0, r, b), ROOF)
+        m.quad(v3(x0, h, b), v3(x1, h, b), v3(x1, r, b), v3(x0, r, b), CONCRETE)
+        m.quad(v3(x0 + 0.5, h + 0.4, b + 0.04), v3(x1 - 0.5, h + 0.4, b + 0.04), v3(x1 - 0.5, r - 0.4, b + 0.04), v3(x0 + 0.5, r - 0.4, b + 0.04), WINDOW)
+        for x in [x0, x1] { m.quad(v3(x, h, a), v3(x, h, b), v3(x, r, b), v3(x, r, b), BRICK) }
+    }
+    let bays: u64 = 3
+    let w = (x1 - x0) / bays.to_f32()
+    for i in 0..bays {
+        let a = x0 + w * i.to_f32() + w * 0.18
+        m.block(v3(a, 1.6, z1), v3(a + w * 0.64, h - 1.2, z1 + 0.06), WINDOW)
+        m.block(v3(a - 0.15, 1.3, z1), v3(a + w * 0.64 + 0.15, 1.6, z1 + 0.25), CONCRETE)
+        m.block(v3(a + w * 0.3, 1.6, z1), v3(a + w * 0.34, h - 1.2, z1 + 0.14), CONCRETE)
+    }
+    m.block(v3(x0 - 0.1, h - 0.5, z1 - 0.2), v3(x1 + 0.1, h + 0.35, z1 + 0.3), CONCRETE)
+}
+
+fn tower(mut m: Mesh, x: f32, z: f32, floors: u64, y: f64) {
+    let glass = y > 1950.0
+    let hw: f32 = 7.5
+    let fh: f32 = 3.5
+    let h = floors.to_f32() * fh + 1.0
+    m.block_capped(v3(x - hw, 0.0, z - hw), v3(x + hw, h, z + hw), if glass { CONCRETE } else { BRICK }, ROOF)
+    let cols: u64 = if glass { 5 } else { 6 }
+    let w = hw * 2.0 / cols.to_f32()
+    for f in 0..floors {
+        let y0 = 1.3 + f.to_f32() * fh
+        for c in 0..cols {
+            let a = 0.0 - hw + w * c.to_f32() + w * (if glass { 0.05 } else { 0.24 })
+            let b = a + w * (if glass { 0.9 } else { 0.52 })
+            let top = y0 + (if glass { 2.7 } else { 1.9 })
+            m.quad(v3(x + a, y0, z + hw + 0.05), v3(x + b, y0, z + hw + 0.05), v3(x + b, top, z + hw + 0.05), v3(x + a, top, z + hw + 0.05), WINDOW)
+            m.quad(v3(x + hw + 0.05, y0, z + a), v3(x + hw + 0.05, y0, z + b), v3(x + hw + 0.05, top, z + b), v3(x + hw + 0.05, top, z + a), WINDOW)
+            m.quad(v3(x - hw - 0.05, y0, z + a), v3(x - hw - 0.05, y0, z + b), v3(x - hw - 0.05, top, z + b), v3(x - hw - 0.05, top, z + a), WINDOW)
+        }
+        m.block(v3(x - hw - 0.12, y0 - 0.55, z - hw - 0.12), v3(x + hw + 0.12, y0 - 0.25, z + hw + 0.12), CONCRETE)
+    }
+    m.block_capped(v3(x - hw - 0.35, h - 0.3, z - hw - 0.35), v3(x + hw + 0.35, h + 0.6, z + hw + 0.35), CONCRETE, ROOF)
+    m.block_capped(v3(x - 3.0, h, z - 4.0), v3(x + 3.0, h + 3.4, z + 1.0), if glass { CONCRETE } else { BRICK }, ROOF)
+    // The company flag.
+    m.bar(v3(x + 4.5, h, z + 4.5), v3(x + 4.5, h + 9.0, z + 4.5), 0.09, CHROME)
+    m.sheet(12, 1, { i, j =>
+        let u = i.to_f32() / 12.0
+        v3(x + 4.6 + u * 4.4, h + 6.2 + j.to_f32() * 2.6 - u * 0.25, z + 4.5 + std.f32.sin(u * 7.0) * 0.35 * u)
+    }, { _, _ => LIVERY })
+    m.block(v3(x - 2.0, 0.0, z + hw), v3(x + 2.0, 3.1, z + hw + 1.6), CONCRETE)
+    m.quad(v3(x - 1.5, 0.1, z + hw + 1.65), v3(x + 1.5, 0.1, z + hw + 1.65), v3(x + 1.5, 2.6, z + hw + 1.65), v3(x - 1.5, 2.6, z + hw + 1.65), WINDOW)
+}
+
+fn chimney_at(i: u64) -> math.Vec3 { v3(-14.0 - i.to_f32() * 12.0, 27.0 - (i % 2).to_f32() * 3.0, -33.0) }
+
+fn chimneys(g: Game) -> u64 { std.num.min(works(g).to_u64(), 4) }
+
+fn campus(mut m: Mesh, g: Game) {
+    m.quad(v3(-420.0, 0.0, -420.0), v3(420.0, 0.0, -420.0), v3(420.0, 0.0, 300.0), v3(-420.0, 0.0, 300.0), GRASS)
+    let lift: f32 = 0.05
+    // Yard, forecourt and road.
+    m.block(v3(-68.0, -1.0, -38.0), v3(60.0, lift, 27.0), ASPHALT)
+    m.block(v3(-420.0, -1.0, 33.0), v3(420.0, lift, 43.0), ASPHALT)
+    m.block(v3(-1.0, -1.0, 26.0), v3(7.0, lift, 34.0), ASPHALT)
+    for i in 0..80u64 {
+        let x = -400.0 + i.to_f32() * 10.0
+        m.block(v3(x, 0.0, 37.9), v3(x + 4.5, lift + 0.02, 38.15), LINE)
+    }
+    for z in [33.0f32, 42.6] { m.block(v3(-420.0, 0.0, z), v3(420.0, 0.14, z + 0.4), CONCRETE) }
+
+    let level = works(g).to_u64()
+    if level == 0 {
+        m.block(v3(-30.0, 0.0, -20.0), v3(-10.0, 0.4, 0.0), CONCRETE)
+    }
+    for i in 0..level {
+        let x1 = -7.0 - i.to_f32() * 12.0
+        hall(mut m, x1 - 12.0, x1, -29.0, 3.0, 8.0 + (i % 2).to_f32())
+    }
+    for i in 0..chimneys(g) {
+        let c = chimney_at(i)
+        m.lathe(v3(c.x, 0.0, c.z), .Y, [(1.75, 0.0), (1.55, 3.0), (1.15, c.y - 1.2), (1.35, c.y - 1.1), (1.35, c.y), (0.95, c.y), (0.9, c.y - 2.0)], 16, BRICK)
+        m.lathe(v3(c.x, c.y - 5.0, c.z), .Y, [(1.3, 0.0), (1.28, 1.8)], 16, LIVERY)
+    }
+    tower(mut m, 13.0, -14.0, tower_floors(g), g.year())
+
+    // Research laboratory under a glass vault.
+    m.block_capped(v3(30.0, 0.0, -28.0), v3(54.0, 4.6, -12.0), CONCRETE, ROOF)
+    for i in 0..8u64 {
+        let x = 31.0 + i.to_f32() * 2.8
+        m.quad(v3(x, 1.0, -11.94), v3(x + 2.1, 1.0, -11.94), v3(x + 2.1, 3.7, -11.94), v3(x, 3.7, -11.94), WINDOW)
+    }
+    m.sheet(16, 14, { i, j =>
+        let (sn, cs) = std.f32.sin_cos(j.to_f32() / 14.0 * std.f32.PI)
+        v3(31.0 + i.to_f32() / 16.0 * 22.0, 4.6 + sn * 5.6, -20.0 + cs * 7.0)
+    }, { _, _ => GLASS })
+    for i in 0..9u64 {
+        let x = 31.0 + i.to_f32() * 2.75
+        m.sheet(14, 1, { a, b =>
+            let (sn, cs) = std.f32.sin_cos(a.to_f32() / 14.0 * std.f32.PI)
+            v3(x - 0.14 + b.to_f32() * 0.28, 4.6 + sn * 5.72, -20.0 + cs * 7.12)
+        }, { _, _ => CONCRETE })
+    }
+    for x in [31.0f32, 53.0] {
+        m.sheet(14, 1, { a, b =>
+            let (sn, cs) = std.f32.sin_cos(a.to_f32() / 14.0 * std.f32.PI)
+            v3(x, 4.6 + sn * 5.6 * b.to_f32(), -20.0 + cs * 7.0 * b.to_f32())
+        }, { _, _ => WINDOW })
+    }
+
+    // Styling studio: a glass drum with the newest car inside.
+    let sx: f32 = 42.0
+    let sz: f32 = 10.0
+    m.lathe(v3(sx, 0.0, sz), .Y, [(9.6, 0.0), (9.6, 0.5), (0.01, 0.5)], 40, CONCRETE)
+    m.lathe(v3(sx, 5.6, sz), .Y, [(0.01, 0.0), (10.2, 0.0), (10.2, 0.9), (9.4, 1.2), (0.01, 1.5)], 40, CONCRETE)
+    m.lathe(v3(sx, 5.8, sz), .Y, [(10.26, 0.0), (10.26, 0.45)], 40, LIVERY)
+    for i in 0..14u64 {
+        let (sn, cs) = std.f32.sin_cos(i.to_f32() / 14.0 * std.f32.TAU)
+        m.bar(v3(sx + cs * 8.9, 0.5, sz + sn * 8.9), v3(sx + cs * 8.9, 5.7, sz + sn * 8.9), 0.12, CHROME)
+    }
+    m.lathe(v3(sx, 0.5, sz), .Y, [(4.0, 0.0), (4.0, 0.35), (0.01, 0.35)], 32, LINE)
+
+    // Billboard by the road.
+    m.place(-58.0, 0.0, 27.5, 0.32)
+    for x in [-6.5f32, 0.0, 6.5] { m.bar(v3(x, 0.0, 0.0), v3(x, 11.0, 0.0), 0.2, ROOF) }
+    m.block(v3(-9.0, 4.2, -0.2), v3(9.0, 11.6, 0.2), LIVERY)
+    for y in [4.0f32, 11.6] { m.block(v3(-9.3, y, -0.35), v3(9.3, y + 0.35, 0.35), CONCRETE) }
+    for x in [-9.3f32, 9.0] { m.block(v3(x, 4.0, -0.35), v3(x + 0.3, 11.9, 0.35), CONCRETE) }
+    m.block(v3(-7.5, 4.5, 0.2), v3(7.5, 5.0, 4.2), CONCRETE)
+    m.place(0.0, 0.0, 0.0, 0.0)
+
+    // Shipping yard bays.
+    for i in 0..15u64 {
+        let x = -50.5 + i.to_f32() * 3.0
+        for z in [9.0f32, 18.0] { m.block(v3(x, 0.0, z), v3(x + 0.14, lift + 0.02, z + 5.6), LINE) }
+    }
+    // Water tower.
+    for i in 0..4u64 {
+        let (sn, cs) = std.f32.sin_cos((i.to_f32() + 0.5) * std.f32.HALF_PI)
+        m.bar(v3(24.0 + cs * 3.6, 0.0, -34.0 + sn * 3.6), v3(24.0 + cs * 2.4, 16.0, -34.0 + sn * 2.4), 0.2, ROOF)
+    }
+    m.lathe(v3(24.0, 16.0, -34.0), .Y, [(0.01, -1.6), (2.6, -0.4), (3.5, 0.4), (3.5, 1.2)], 24, CONCRETE)
+    m.lathe(v3(24.0, 17.2, -34.0), .Y, [(3.52, 0.0), (3.52, 2.4)], 24, LIVERY)
+    m.lathe(v3(24.0, 19.6, -34.0), .Y, [(3.5, 0.0), (3.6, 0.9), (0.01, 3.0)], 24, ROOF)
+
+    // Test oval behind the works.
+    m.sheet(96, 1, { i, j =>
+        let p = oval(i.to_f32() / 96.0, if j == 0 { -4.0 } else { 4.0 })
+        v3(p.x, 0.07 + j.to_f32() * 0.5, p.z)
+    }, { _, _ => ASPHALT })
+    m.sheet(96, 1, { i, j =>
+        let p = oval(i.to_f32() / 96.0, 4.2 + j.to_f32() * 0.3)
+        v3(p.x, 0.9, p.z)
+    }, { _, _ => LINE })
+    m.block_capped(v3(-8.0, 0.0, -52.5), v3(14.0, 2.6, -49.0), CONCRETE, ROOF)
+    m.block_capped(v3(-8.0, 4.9, -53.0), v3(14.0, 5.3, -48.0), LIVERY, ROOF)
+    for x in [-7.5f32, 3.0, 13.5] { m.bar(v3(x, 2.6, -49.0), v3(x, 5.0, -49.0), 0.12, CHROME) }
+
+    for i in 0..230u64 {
+        let x = hash(i * 3 + 1) * 340.0 - 170.0
+        let z = hash(i * 3 + 2) * 230.0 - 165.0
+        let near_road = z > 28.0 && z < 48.0
+        let yard = x > -74.0 && x < 66.0 && z > -46.0 && z < 30.0
+        let track = x > -66.0 && x < 72.0 && z > -96.0 && z <= -44.0
+        let view = z > 48.0 && x > -70.0 && x < 95.0
+        if near_road || yard || track || view { continue }
+        tree(mut m, x, z, 5.5 + hash(i * 3) * 5.5, hash(i * 7) > 0.35)
+    }
+    for i in 0..13u64 { tree(mut m, -64.0 + i.to_f32() * 9.6, 30.0, 4.6 + hash(i) * 0.8, true) }
+}
+
+/// The test oval, `t` once round, `out` metres off the centre line.
+fn oval(t: f32, out: f32) -> math.Vec3 {
+    let (s, c) = std.f32.sin_cos(t * std.f32.TAU)
+    v3(3.0 + square(c, 2.7) * (60.0 + out), 0.0, -70.0 + square(s, 2.7) * (21.0 + out))
+}
+
+fn smoke(mut m: Mesh, g: Game) {
+    for i in 0..chimneys(g) {
+        let c = chimney_at(i)
+        for k in 0..9u64 {
+            m.aux = (k.to_f32() + hash(i * 9 + k) * 0.6) / 9.0
+            puff(mut m, c)
+        }
+    }
+    m.aux = 1.0
+}
+
+/// A ball stored as its centre plus directions, so the shader can grow and drift it.
+fn puff(mut m: Mesh, c: math.Vec3) {
+    for i in 0..10u64 {
+        for j in 0..5u64 {
+            for (a, b) in [(i, j), (i + 1, j), (i + 1, j + 1), (i, j), (i + 1, j + 1), (i, j + 1)] {
+                let (s1, c1) = std.f32.sin_cos(a.to_f32() / 10.0 * std.f32.TAU)
+                let (s2, c2) = std.f32.sin_cos(b.to_f32() / 5.0 * std.f32.PI)
+                m.vertex(c, v3(c1 * s2, c2, s1 * s2), SMOKE)
+            }
+        }
+    }
+}
+
+fn roadside(mut m: Mesh) {
+    for i in 0..10u64 {
+        let x = i.to_f32() * 9.0 + hash(i + 40) * 4.0
+        tree(mut m, x, -11.0 - hash(i) * 14.0, 6.0 + hash(i + 9) * 4.0, hash(i + 5) > 0.4)
+        if i % 2 == 0 { tree(mut m, x + 3.0, -32.0 - hash(i + 3) * 20.0, 9.0 + hash(i + 2) * 4.0, true) }
+    }
+    for i in 0..15u64 {
+        let x = i.to_f32() * 6.0
+        m.block(v3(x, 0.0, -5.6), v3(x + 0.16, 0.85, -5.44), LINE)
+    }
+    m.block(v3(0.0, 0.5, -5.46), v3(90.0, 0.78, -5.4), CHROME)
+}
+
+// ---- The world --------------------------------------------------------------------------------
+
+const CENTRES: [(f32, f32); 8] = [(24.0, 13.0), (13.5, 8.0), (31.0, 27.0), (48.5, 11.0), (64.0, 7.0), (54.0, 22.5), (69.0, 17.0), (78.5, 13.0)]
+
+fn tile_at(c: f32, r: f32) -> math.Vec3 { v3(c - 50.0, 0.0, (r - 22.0) * 0.866) }
+
+pub fn land_centre(l: u64) -> math.Vec3 {
+    let (c, r) = CENTRES[l]
+    tile_at(c, r)
+}
+
+/// The tile under a point, if it belongs to the territory.
+fn tile_in(l: u64, x: f32, z: f32) -> Option<math.Vec3> {
+    let r = std.f32.floor(z / 0.866 + 22.5)
+    if r < 0.0 || r >= WORLD_ROWS.to_f32() { return .None }
+    let row = r.to_u64()
+    let half: f32 = if row % 2 == 1 { 0.5 } else { 0.0 }
+    let c = std.f32.floor(x + 50.5 - half)
+    if c < 0.0 || c >= WORLD_COLS.to_f32() { return .None }
+    if (WORLD[row].byte(c.to_u64())).to_u64() != l + 48 { return .None }
+    .Some(tile_at(c + half, r))
+}
+
+fn world(mut m: Mesh, g: Game) {
+    for r in 0..WORLD_ROWS {
+        for c in 0..WORLD_COLS {
+            let ch = WORLD[r].byte(c)
+            if ch == '.' { continue }
+            m.aux = (ch - '0').to_f32()
+            hex(mut m, tile_at(c.to_f32() + (if r % 2 == 1 { 0.5 } else { 0.0 }), r.to_f32()), 0.5, 0.0)
+        }
+    }
+    // Showrooms spiral out from the middle of each territory, skipping the sea.
+    for l in 0..LANDS {
+        m.aux = l.to_f32()
+        let centre = land_centre(l)
+        let open: u64 = 0
+        for k in 0..120u64 {
+            if open >= g.lands[l].offices.to_u64() { break }
+            let (sn, cs) = std.f32.sin_cos(k.to_f32() * 2.39996 + 0.6)
+            let far = 2.6 + 0.75 * std.f32.sqrt(k.to_f32())
+            let .Some(p) = tile_in(l, centre.x + cs * far, centre.z + sn * far) else { continue }
+            open += 1
+            m.lathe(v3(p.x, 0.0, p.z), .Y, [(0.1, 0.0), (0.1, 0.8), (0.32, 0.84), (0.37, 1.08), (0.22, 1.32), (0.01, 1.4)], 10, LIVERY)
+        }
+    }
+    for l in 0..LANDS {
+        let level = g.lands[l].factory.to_u64()
+        if level == 0 { continue }
+        m.aux = l.to_f32()
+        let c = land_centre(l)
+        let w = 0.7 + level.to_f32() * 0.32
+        for i in 0..2 + level {
+            let x0 = c.x - w + 2.0 * w * i.to_f32() / (2 + level).to_f32()
+            let x1 = x0 + 2.0 * w / (2 + level).to_f32()
+            m.block(v3(x0, 0.0, c.z - 0.8), v3(x1, 0.7, c.z + 0.8), CONCRETE)
+            m.quad(v3(x0, 0.7, c.z - 0.8), v3(x0, 0.7, c.z + 0.8), v3(x1, 1.15, c.z + 0.8), v3(x1, 1.15, c.z - 0.8), LIVERY)
+            m.quad(v3(x1, 0.7, c.z - 0.8), v3(x1, 0.7, c.z + 0.8), v3(x1, 1.15, c.z + 0.8), v3(x1, 1.15, c.z - 0.8), CONCRETE)
+            m.quad(v3(x0, 0.7, c.z + 0.8), v3(x1, 0.7, c.z + 0.8), v3(x1, 1.15, c.z + 0.8), v3(x0, 0.7, c.z + 0.8), CONCRETE)
+        }
+        m.lathe(v3(c.x + w + 0.35, 0.0, c.z - 0.3), .Y, [(0.2, 0.0), (0.13, 2.1), (0.01, 2.1)], 10, BRICK)
+    }
+    m.aux = 1.0
+}
+
+fn hex(mut m: Mesh, p: math.Vec3, r: f32, y: f32) {
+    let deep: f32 = -1.2
+    let k: f32 = 1.1547
+    for i in 0..6u64 {
+        let (s0, c0) = std.f32.sin_cos((i.to_f32() + 0.5) * std.f32.TAU / 6.0)
+        let (s1, c1) = std.f32.sin_cos((i.to_f32() + 1.5) * std.f32.TAU / 6.0)
+        let a = r * k * 0.86
+        let b = r * k * 0.96
+        let i0 = v3(p.x + c0 * a, y, p.z + s0 * a)
+        let i1 = v3(p.x + c1 * a, y, p.z + s1 * a)
+        let o0 = v3(p.x + c0 * b, y - 0.07, p.z + s0 * b)
+        let o1 = v3(p.x + c1 * b, y - 0.07, p.z + s1 * b)
+        m.vertex(v3(p.x, y, p.z), math.Vec3.Y, LAND_TILE)
+        m.vertex(i0, math.Vec3.Y, LAND_TILE)
+        m.vertex(i1, math.Vec3.Y, LAND_TILE)
+        m.quad(i0, i1, o1, o0, LAND_TILE)
+        m.quad(o0, o1, v3(o1.x, deep, o1.z), v3(o0.x, deep, o0.z), LAND_TILE)
+    }
+}
+
+// ---- Cameras and moving parts -----------------------------------------------------------------
+
+/// Resting camera for the current screen: target, yaw, pitch, distance, field of view.
+pub fn rest_camera(g: Game) -> [f32; 7] {
+    if g.phase == 0 { return [0.0, 0.62, 0.0, 0.62, 0.13, 8.6, 0.5] }
+    match g.screen {
+        0 => [-4.0, 1.0, -10.0, 0.36, 0.40, 121.0, 0.62]
+        1 => [12.0, 9.0 + tower_floors(g).to_f32() * 0.9, -12.0, 0.5, 0.2, 58.0, 0.6]
+        2 => [42.0, 4.5, -18.0, 0.42, 0.3, 46.0, 0.6]
+        3 => [0.0, 0.62, 0.0, 0.62, 0.15, 8.2, 0.5]
+        4 => [0.1, 0.72, 0.0, 0.42, 0.1, 8.4, 0.52]
+        5 => [g_x(g), 0.0, 0.5, 0.0, 0.86, 74.0, 0.62]
+        _ => [-56.0, 6.5, 26.0, 0.3, 0.1, 36.0, 0.6]
+    }
+}
+
+/// The map drifts towards the territory being managed.
+fn g_x(g: Game) -> f32 { 1.5 + land_centre(g.land.to_u64()).x * 0.06 }
+
+@derive(Copy)
+pub struct View {
+    pub time: f32
+    pub aspect: f32
+    /// Width over height of the part of the window not under a panel.
+    pub stage: f32
+    pub shift_x: f32
+    pub shift_y: f32
+    pub yaw: f32
+    pub pitch: f32
+    pub dist: f32
+    pub fov: f32
+    pub target: math.Vec3
+}
+
+fn put(mut out: Vec<f32>, m: math.Mat4) {
+    for c in [m.x_axis, m.y_axis, m.z_axis, m.w_axis] {
+        out.push(c.x)
+        out.push(c.y)
+        out.push(c.z)
+        out.push(c.w)
+    }
+}
+
+fn draw(mut out: Vec<f32>, parts: [u32], part: u64, clear: bool, m: math.Mat4) {
+    if part * 2 + 1 >= parts.len() || parts[part * 2 + 1] == 0 { return }
+    out.push(parts[part * 2].to_f32())
+    out.push(parts[part * 2 + 1].to_f32())
+    out.push(if clear { 1.0 } else { 0.0 })
+    out.push(0.0)
+    put(mut out, m)
+}
+
+fn car_at(x: f32, y: f32, z: f32, yaw: f32) -> math.Mat4 {
+    math.Mat4.from_translation(v3(x, y, z)).mul(math.Mat4.from_rotation_y(yaw))
+}
+
+pub const HEAD: u64 = 48
+
+/// Header: view-projection, light matrix, eye, sun, draw count, pin count, car footprint.
+/// Then 20 floats per draw and 4 per pin.
+pub fn frame(g: Game, v: View, parts: [u32], mut out: Vec<f32>) {
+    let scene = scene_of(g)
+    let d = shown(g)
+    let s = shape_of(d)
+    // Back away until the subject fits a narrow stage.
+    let wide: f32 = match scene { 0 => 1.55, 3 => 2.2, _ => 1.45 }
+    let far = std.f32.max(1.0, wide / v.stage) * v.dist
+    let (sy, cy) = std.f32.sin_cos(v.yaw)
+    let (sp, cp) = std.f32.sin_cos(v.pitch)
+    let eye = v.target.add(v3(sy * cp, sp, cy * cp).scale(far))
+    if eye.y < 0.25 { eye.y = 0.25 }
+    let near: f32 = if scene == STUDIO || scene == ROAD { 0.2 } else { 2.0 }
+    let proj = math.Mat4.perspective_rh_no(v.fov, v.aspect, near, if near < 1.0 { 500.0 } else { 700.0 })
+    proj.z_axis.x -= v.shift_x
+    proj.z_axis.y -= v.shift_y
+    let vp = proj.mul(math.Mat4.look_at_rh(eye, v.target, math.Vec3.Y))
+
+    let sun = (match scene {
+        0 => v3(-0.62, 0.66, 0.5)
+        1 => v3(0.25, 0.95, 0.3)
+        2 => v3(0.5, 0.62, 0.62)
+        _ => v3(-0.5, 0.72, 0.35)
+    }).normalize_or_zero()
+    let reach: f32 = match scene { 0 => 92.0, 3 => 58.0, _ => 4.6 }
+    let mid = match scene { 0 => v3(0.0, 0.0, -14.0), 3 => math.Vec3.ZERO, _ => math.Vec3.ZERO }
+    let light = math.Mat4.orthographic_rh_no(0.0 - reach, reach, 0.0 - reach, reach, 1.0, reach * 5.0)
+        .mul(math.Mat4.look_at_rh(mid.add(sun.scale(reach * 2.5)), mid, math.Vec3.Y))
+
+    out.clear()
+    put(mut out, vp)
+    put(mut out, light)
+    for x in [eye.x, eye.y, eye.z, 0.0, sun.x, sun.y, sun.z, 0.0, 0.0, 0.0, s.front, s.back, s.half, s.axle_f, s.axle_r, s.track] { out.push(x) }
+
+    let one = math.Mat4.IDENTITY
+    let draws: u64 = 0
+    let before = out.len()
+    match scene {
+        0 => {
+            draw(mut out, parts, 0, false, one)
+            // Unsold cars wait in the yard, one for every few in stock.
+            let stock = 0.0
+            for m in g.models { stock += m.stock }
+            let parked = std.num.min(std.f64.sqrt(stock).to_u64(), 28)
+            for i in 0..parked {
+                draw(mut out, parts, 1, false, car_at(-49.0 + (i % 14).to_f32() * 3.0, 0.06, if i < 14 { 11.9 } else { 20.9 }, std.f32.HALF_PI))
+            }
+            let lap = std.f32.fract(v.time * 0.045)
+            let p = oval(lap, 0.0)
+            let q = oval(lap + 0.004, 0.0)
+            draw(mut out, parts, 1, false, car_at(p.x, 0.36, p.z, std.f32.atan2(p.z - q.z, q.x - p.x)))
+            for i in 0..3u64 {
+                let x = std.f32.fract(v.time * 0.028 + i.to_f32() * 0.37) * 300.0 - 150.0
+                draw(mut out, parts, 1, false, car_at(x, 0.06, 40.4, 0.0))
+                draw(mut out, parts, 1, false, car_at(0.0 - x + 31.0, 0.06, 35.6, std.f32.PI))
+            }
+            draw(mut out, parts, 1, false, car_at(42.0, 0.86, 10.0, v.time * 0.25))
+            draw(mut out, parts, 1, false, car_at(-57.6, 5.0, 28.9, 0.32).mul(math.Mat4.from_scale(v3(3.1, 3.1, 3.1))))
+            let busy = false
+            for l in 0..LANDS { if output(g, l) > 0.0 { busy = true } }
+            if busy { draw(mut out, parts, 2, true, one) }
+        }
+        3 => {
+            draw(mut out, parts, 0, false, one)
+            draw(mut out, parts, 1, false, one)
+        }
+        _ => {
+            let speed: f32 = if scene == ROAD { 17.0 } else { 0.0 }
+            let bob = if scene == ROAD { std.f32.sin(v.time * 9.0) * 0.004 + std.f32.sin(v.time * 5.3) * 0.005 } else { 0.0 }
+            draw(mut out, parts, 0, false, one)
+            draw(mut out, parts, 1, false, math.Mat4.from_translation(v3(0.0, bob, 0.0)))
+            for (i, at) in wheel_pairs(d) {
+                let spin = 0.0 - std.f32.rem_euclid(v.time * speed / s.wheel, std.f32.TAU)
+                let steer: f32 = if scene == STUDIO && i < 2 { 0.32 } else { 0.0 }
+                let turn = if i % 2 == 1 { std.f32.PI } else { 0.0 }
+                let roll = if i % 2 == 1 { 0.0 - spin } else { spin }
+                draw(mut out, parts, 2, false, math.Mat4.from_translation(at).mul(math.Mat4.from_rotation_y(steer + turn)).mul(math.Mat4.from_rotation_z(roll)))
+            }
+            if scene == ROAD {
+                let gone = std.f32.rem_euclid(v.time * speed, 90.0)
+                for i in 0..3u64 { draw(mut out, parts, 4, false, math.Mat4.from_translation(v3(i.to_f32() * 90.0 - 90.0 - gone, 0.0, 0.0))) }
+            }
+            draw(mut out, parts, 3, true, math.Mat4.from_translation(v3(0.0, bob, 0.0)))
+        }
+    }
+    draws = (out.len() - before) / 20
+
+    let pins: u64 = 0
+    if scene == CAMPUS && g.screen == SCREEN_HQ {
+        for a in [v3(13.0, tower_floors(g).to_f32() * 3.5 + 6.0, -14.0), v3(42.0, 12.0, -20.0), v3(42.0, 8.5, 10.0), v3(-44.0, 2.5, -78.0), v3(-13.0 - works(g).to_f32() * 5.0, 13.0, -10.0), v3(-58.0, 13.4, 27.5)] {
+            pin(mut out, vp, a)
+            pins += 1
+        }
+    }
+    if scene == MAP {
+        for l in 0..LANDS {
+            pin(mut out, vp, land_centre(l).add(v3(0.0, 4.0, 0.0)))
+            pins += 1
+        }
+    }
+    out[40] = draws.to_f32()
+    out[41] = pins.to_f32()
+}
+
+fn pin(mut out: Vec<f32>, vp: math.Mat4, at: math.Vec3) {
+    let c = vp.mul_vec4(at.extend(1.0))
+    out.push(c.x / c.w * 0.5 + 0.5)
+    out.push(0.5 - c.y / c.w * 0.5)
+    out.push(c.w)
+    out.push(0.0)
+}
