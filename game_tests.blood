@@ -31,7 +31,7 @@ priv fn manager(mut g: Game) {
         if g.lands[l].factory == 0 { continue }
         g.lands[l].line = slot.to_u8() + 1
         g.lands[l].workers = std.num.min(need, capacity(g.lands[l].factory))
-        if need > capacity(g.lands[l].factory) && g.cash > site_price(g.lands[l].factory + 1, y) * 1.15 {
+        if g.lands[l].factory < MAX_FACTORY && need > capacity(g.lands[l].factory) && g.cash > site_price(g.lands[l].factory + 1, y) * 1.15 {
             let _ = raise_factory(mut g, l)
         }
     }
@@ -114,6 +114,46 @@ test "shareholders wait until 1920 for a dividend" {
     assert told
     end_month(mut g)
     assert g.last.dividends > 0.0
+}
+
+test "a rival six months in the red goes under for good" {
+    let g = new_game(7, 1)
+    g.cash = 1.0e12
+    g.rivals[0].cash = -1.0e9
+    for _ in 1..GRACE { end_month(mut g) }
+    assert g.rivals[0].closed == 0 && g.rivals[0].red == GRACE - 1
+    let before = g.rivals[1].sold
+    end_month(mut g)
+    assert g.rivals[0].closed == g.turn
+    let told = false
+    for n in g.news { if n.code == NEWS_RIVAL_BUST && n.a == 0 { told = true } }
+    assert told
+    end_month(mut g)
+    // Its buyers go to whoever is left.
+    assert g.rivals[0].sold == 0.0 && g.rivals[1].sold > before
+    g.rivals[0].cash = 1.0e9
+    for _ in 0..60u32 { end_month(mut g) }
+    for l in g.lands { assert l.rivals[0] == 0 }
+}
+
+test "a rival back in credit gets a clean slate" {
+    let g = new_game(7, 1)
+    g.rivals[0].cash = -1.0e9
+    for _ in 1..GRACE { end_month(mut g) }
+    g.rivals[0].cash = 1.0e6
+    end_month(mut g)
+    assert g.rivals[0].closed == 0 && g.rivals[0].red == 0
+}
+
+test "the trade keeps learning when every rival is gone" {
+    let g = new_game(7, 1)
+    g.cash = 1.0e12
+    for r in 0..RIVALS { g.rivals[r].cash = -1.0e9 }
+    for _ in 0..GRACE { end_month(mut g) }
+    for r in g.rivals { assert r.closed > 0 }
+    assert g.tech[0] == 0
+    for _ in 0..360u32 { end_month(mut g) }
+    assert g.tech[0] > 0 && g.tech[0] < TOP_LEVEL
 }
 
 test "losses in the past year are set against tax" {

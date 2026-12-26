@@ -55,7 +55,8 @@ blood test        # bots play the game to check it can be won and lost
 
 - Supply routes. Stock is shared between territories, and cars sold where you have no factory pay freight.
 - More than one line per factory.
-- Rivals run on simpler books than yours: they cannot go bankrupt.
+- Rivals run on simpler books than yours: they can go bankrupt, but they pay no tax and never borrow.
+- Nobody replaces a rival that goes under.
 - Sound, and more than one player.
 
 ## Credits

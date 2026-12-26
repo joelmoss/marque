@@ -91,6 +91,7 @@ pub fn news_text(g: Game, n: News) -> str {
         8 => if n.a == 0 { "The bank has called in its money." } else { "You are out of cash. The bank will wait ${n.a} more ${plural(n.a.to_u64(), "month", "months")}." }
         9 => "Critics call ${model_name(g.models[n.a])} dated. Time for a new design."
         10 => "${model_name(g.models[n.a])} now costs more to build than you charge for it. Raise the price or cut its cost."
+        11 => "${RIVAL[n.a]} has gone bankrupt. Its showrooms close and its buyers are looking for another car."
         20 => "War in Europe. Orders from the continent collapse."
         21 => "America enters the war. Fewer cars, more trucks."
         22 => "The war is over. Buyers return."

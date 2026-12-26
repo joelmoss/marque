@@ -19,7 +19,7 @@ pub const PAYOUT: f64 = 0.05
 /// First year of dividends. Until then the owners let a young company keep what it earns.
 pub const PAYOUT_FROM: f64 = 1920.0
 /// Bumped whenever `Game` changes shape, so an old save is refused instead of misread.
-pub const SAVE_VERSION: u32 = 2
+pub const SAVE_VERSION: u32 = 3
 
 /// What the player chooses on the drawing board. `tech` is a level per research field.
 @repr(C) @derive(Copy, Eq)
@@ -73,7 +73,12 @@ pub struct Rival {
     pub launched: [u32; 4] = [0, 0, 0, 0]
     pub cash: f64 = 60000.0
     pub sold: f64 = 0.0
-    pub profit: f64 = 0.0
+    pub sales: f64 = 0.0
+    /// Monthly sales the firm is staffed for. Quick to grow, slow to cut.
+    pub size: f64 = 0.0
+    pub red: u8 = 0
+    /// The turn it went under; 0 while it trades.
+    pub closed: u32 = 0
 }
 
 @repr(C) @derive(Copy)
@@ -399,6 +404,11 @@ pub fn pull(q: f64, price: f64, usual: f64, fame: f64, cover: f64) -> f64 {
 const STAY_HOME: f64 = 1.5
 const RIVAL_FAME: [f64; 3] = [0.35, 0.5, 0.25]
 const RIVAL_PRICE: [f64; 3] = [0.92, 1.12, 1.0]
+/// Share of a rival's sales left after parts and pay, and the share its works and staff cost at full size.
+const RIVAL_MARGIN: f64 = 0.3
+const RIVAL_FIXED: f64 = 0.24
+/// How fast a rival sheds costs when sales fall, each month.
+const RIVAL_CUTS: f64 = 0.04
 
 pub fn local_price(m: Model, l: Land) -> f64 { m.price * (1.0 + l.markup.to_f64() / 100.0) }
 
@@ -450,6 +460,7 @@ pub const NEWS_RED: u8 = 8
 pub const NEWS_DATED: u8 = 9
 /// A model that costs more to build than it sells for.
 pub const NEWS_LOSS: u8 = 10
+pub const NEWS_RIVAL_BUST: u8 = 11
 
 /// Turning points, by the first month they apply to.
 const HISTORY: [(u32, u8); 13] = [
@@ -680,7 +691,7 @@ fn sell(mut g: Game, mut book: Ledger, y: f64) {
     }
     for r in 0..RIVALS {
         g.rivals[r].sold = 0.0
-        g.rivals[r].profit = 0.0
+        g.rivals[r].sales = 0.0
         for k in 0..KINDS { rq[r][k] = quality(g.rivals[r].models[k], g.turn) }
     }
     let world = 0.0
@@ -709,7 +720,7 @@ fn sell(mut g: Game, mut book: Ledger, y: f64) {
             for r in 0..RIVALS {
                 let n = buyers * rp[r] / sum
                 g.rivals[r].sold += n
-                g.rivals[r].profit += n * usual * RIVAL_PRICE[r] * 0.14
+                g.rivals[r].sales += n * usual * RIVAL_PRICE[r]
                 g.lands[l].market += n
             }
             for m in 0..SLOTS {
@@ -789,12 +800,16 @@ const ARRIVE: [f64; 8] = [1908.0, 1909.0, 1922.0, 1908.0, 1926.0, 1948.0, 1956.0
 fn compete(mut g: Game, y: f64) {
     let edge = match g.level { 0 => -0.35, 1 => 0.0, _ => 0.4 }
     for r in 0..RIVALS {
-        g.rivals[r].cash += g.rivals[r].profit
         for f in 0..FIELDS {
             let aim = frontier(y) + FLAIR[r][f] + edge
             let have = g.rivals[r].tech[f]
             if have < aim { g.rivals[r].tech[f] = std.f64.min(std.f64.min(have + 0.012, aim), 7.0) }
         }
+        // Research above goes on after a firm closes: its engineers work elsewhere, and what the
+        // trade knows still becomes common knowledge.
+        if g.rivals[r].closed > 0 { continue }
+        rival_books(mut g, r, y)
+        if g.rivals[r].closed > 0 { continue }
         for k in 0..KINDS {
             let age = g.turn - g.rivals[r].launched[k]
             if age < 30 || roll(mut g) > 0.06 { continue }
@@ -814,12 +829,34 @@ fn compete(mut g: Game, y: f64) {
             let l = (roll(mut g) * LANDS.to_f64()).to_u64()
             let have = g.lands[l].rivals[r]
             let cost = office_price(have, y)
-            if y >= ARRIVE[l] + r.to_f64() && have < 12 && g.rivals[r].cash > cost {
+            if y >= ARRIVE[l] + r.to_f64() && have < 12 && g.rivals[r].cash > cost * 2.0 {
                 g.lands[l].rivals[r] += 1
                 g.rivals[r].cash -= cost
             }
         }
     }
+}
+
+/// A rival's month: parts and pay follow sales, but the works, staff and rent must be paid anyway.
+fn rival_books(mut g: Game, r: u64, y: f64) {
+    let firm = g.rivals[r]
+    let shops = 0.0
+    for l in 0..LANDS { shops += g.lands[l].rivals[r].to_f64() }
+    firm.size += (firm.sales - firm.size) * if firm.sales > firm.size { 0.15 } else { RIVAL_CUTS }
+    let fixed = firm.size * RIVAL_FIXED + shops * office_rent(y)
+    firm.cash += firm.sales * RIVAL_MARGIN - fixed
+    if y >= PAYOUT_FROM {
+        let keep = (firm.sales * (1.0 - RIVAL_MARGIN) + fixed) * 3.0 + 60000.0 * index(y)
+        firm.cash -= std.f64.max(firm.cash - keep, 0.0) * PAYOUT
+    }
+    firm.red = if firm.cash < 0.0 { firm.red + 1 } else { 0 }
+    if firm.red >= GRACE {
+        firm.closed = g.turn + 1
+        firm.sold = 0.0
+        for l in 0..LANDS { g.lands[l].rivals[r] = 0 }
+        headline(mut g, NEWS_RIVAL_BUST, r.to_u8(), 0)
+    }
+    g.rivals[r] = firm
 }
 
 fn trouble(mut g: Game, mut book: Ledger, y: f64) {
