@@ -1,5 +1,5 @@
 /// A screen as data: what it says and what the player can do there, with nothing about how it
-/// looks. `ui.blood` writes one, and each version of the game draws it its own way.
+/// looks. `ui.blood` writes one, and `app/desk.blood` lays it out.
 namespace marque
 
 /// What pressing or choosing something does: an operation for `act` and its two numbers.
@@ -52,8 +52,8 @@ pub enum Item {
     /// `deed.b` is left out: it is the value chosen.
     Slider { label: str, value: str, deed: Deed, lo: i64, hi: i64, step: i64, at: i64 }
 
-    /// One of several, all in view. `name` tells the sets on a screen apart.
-    Pick { legend: str, name: str, cars: bool }
+    /// One of several, all in view.
+    Pick { legend: str }
     PickOne { label: str, deed: Deed, picked: bool, on: bool }
     PickEnd
     /// One of several from a list. `narrow` is only for windows too small for the map's names.
@@ -74,7 +74,7 @@ pub enum Item {
     /// A maker that has gone, and when.
     Gone { name: str, when: str }
     ModelRow { name: str, about: str, sold: f64, wanted: f64, stock: f64, prototype: bool }
-    Mark { name: str, id: str, value: i64 }
+    Mark { name: str, value: i64 }
     Progress { value: i64 }
     Number { text: str }
 

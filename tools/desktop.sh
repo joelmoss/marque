@@ -17,7 +17,7 @@ if [ "${1:-}" = test ]; then
 fi
 
 # Handing out a build means handing these out with it.
-texts="LICENSE THIRD-PARTY-NOTICES.txt web/OFL.txt"
+texts="LICENSE THIRD-PARTY-NOTICES.txt app/OFL.txt"
 case "$(uname -s)" in
   Darwin)
     app=dist/Marque.app/Contents

@@ -130,16 +130,6 @@ size_t mq_win_typed(uint8_t *out, size_t cap) {
     return n;
 }
 
-// What is on the clipboard as text, or nothing when it is longer than `cap`.
-size_t mq_win_paste(uint8_t *out, size_t cap) {
-    char *t = SDL_GetClipboardText();
-    size_t n = t ? strlen(t) : 0;
-    if (n > cap) n = 0;
-    if (n) memcpy(out, t, n);
-    SDL_free(t);
-    return n;
-}
-
 // Tells the player something when the game can no longer draw it.
 void mq_win_alert(const uint8_t *text, size_t n) {
     char m[512];

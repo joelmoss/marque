@@ -41,7 +41,7 @@ def width(font, text):
 
 out = []
 for weight in WEIGHTS:
-    f = instantiateVariableFont(TTFont('web/overpass.woff2'), {'wght': weight})
+    f = instantiateVariableFont(TTFont('app/overpass.woff2'), {'wght': weight})
     f.flavor = None
     data = io.BytesIO()
     f.save(data)

@@ -48,12 +48,12 @@ pub fn firm_name(g: Game) -> str {
     std.text.from_utf8_slice(g.name[..n]) ?? "Your company"
 }
 
-/// Keeps printable ASCII, so the name always fits its bytes and never breaks the markup.
+/// Keeps printable ASCII, which is all the typeface has and always fits the name's bytes.
 pub fn set_name(mut g: Game, name: [u8]) {
     let n: u64 = 0
     for c in mut g.name { c = 0 }
     for c in name {
-        if n < g.name.len() && c >= ' ' && c < 127 && c != '<' && c != '>' && c != '&' && c != '"' {
+        if n < g.name.len() && c >= ' ' && c < 127 {
             if n == 0 && c == ' ' { continue }
             g.name[n] = c
             n += 1

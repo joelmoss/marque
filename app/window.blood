@@ -36,7 +36,6 @@ pub extern service Win {
     fn handle() -> u64 = "mq_win_handle"
     fn show() = "mq_win_show"
     fn fault(mut out: [u8]) -> u64 = "mq_win_fault"
-    fn paste(mut out: [u8]) -> u64 = "mq_win_paste"
     fn alert(text: [u8]) = "mq_win_alert"
     fn native(mut out: [u64]) -> u32 = "mq_win_native"
     fn size(mut out: Size) = "mq_win_size"

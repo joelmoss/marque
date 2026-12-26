@@ -114,8 +114,8 @@ test "a name is typed, corrected and kept to what fits" {
         t.desk.typed(mut t.game, "m")
         assert marque.firm_typed(t.game) == "Acme"
         t.desk.key(mut t.game, K_END, 0, false)
-        t.desk.typed(mut t.game, " <Motor> Company of Detroit")
-        assert marque.firm_typed(t.game) == "Acme Motor Company o"
+        t.desk.typed(mut t.game, " & Sön Motor Company")
+        assert marque.firm_typed(t.game) == "Acme & Sn Motor Comp"
         for _ in 0..30u64 { t.desk.key(mut t.game, K_BACKSPACE, 0, false) }
         assert marque.firm_typed(t.game) == ""
     }
@@ -190,25 +190,6 @@ test "a save that fails is tried again once there is room" {
         assert t.orders()
         assert !t.desk.changed && !t.warned
         assert read_game(t.folder, .None).is_some()
-    }
-}
-
-test "a game copied from a browser is taken up, and other text is not" {
-    provide { std.sys.Host, Win } {
-        let dir = std.test.TempDir.new()?
-        defer dir.close_quiet()
-        let folder = "${dir.path()}/"
-        let g = going()
-        assert write_game(folder, .None, g)
-        let bytes = std.sys.Fs.read("${folder}current.marque")?
-        let room = std.enc.base64_encoded_len(bytes.len(), .Standard)
-        let encoded: Vec<u8> = Vec.with_capacity(room)
-        for _ in 0..room { encoded.push(0) }
-        let _ = std.enc.base64_encode_into(bytes, .Standard, mut encoded)
-        let text = std.text.from_utf8_slice(encoded.view_of())?
-        let .Some(back) = game_from_text(" $text\n") else { assert false; return }
-        assert back.cash == g.cash && back.turn == g.turn && marque.firm_name(back) == "Test Motors"
-        for bad in ["".clone(), "hello there".clone(), text[..text.len() - 8].clone()] { assert game_from_text(bad) is .None }
     }
 }
 

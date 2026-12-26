@@ -192,17 +192,6 @@ fn Table.orders(mut t: Table) -> bool needs { Win, std.sys.Fs } {
                     t.desk.changed = true
                 }
             } else { t.told = "That saved game could not be read." }
-            OP_PASTE => {
-                let text: Vec<u8> = Vec.with_capacity(16384)
-                for _ in 0..16384u64 { text.push(0) }
-                let n = Win.paste(mut text)
-                if game_from_text(std.text.from_utf8_slice(text.view_of()[..n]) ?? "") is .Some(g) {
-                    if t.can_leave() {
-                        t.take_up(move g)
-                        t.desk.changed = true
-                    }
-                } else { t.told = "There is no saved game on the clipboard, or it is from another version." }
-            }
             OP_FULL => t.settings.full = if o.a < 0 { !t.settings.full } else { o.a == 1 }
             OP_SIZE => t.settings.size = o.a.to_u8()
             OP_STILL => t.settings.still = o.a == 1

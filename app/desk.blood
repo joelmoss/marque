@@ -650,7 +650,7 @@ fn Desk.items(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, to: u64, x:
                 d.zone(id, a, .Slide { deed: deed, lo: lo, hi: hi, step: step, at: at }, on, .Slider, label.clone(), value.clone())
                 d.y += 30.0
             }
-            .Pick { legend, name: _, cars: _ } => {
+            .Pick { legend } => {
                 i = d.pick(mut k, page, i + 1, legend, x, w)
                 continue
             }
@@ -738,7 +738,7 @@ fn Desk.items(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, to: u64, x:
                 d.rule(mut k, x, d.y, w)
                 d.y += 1.0
             }
-            .Mark { name, id: _, value } => {
+            .Mark { name, value } => {
                 let left = if ratings { x + 114.0 } else { x + w - 138.0 }
                 let wide = if ratings { w - 152.0 } else { 100.0 }
                 let _ = d.label(mut k, x, d.y + 4.0, BODY_H, name, BODY, REGULAR, C_INK)

@@ -104,10 +104,8 @@ fn set_draft(mut g: Game, part: i32, v: u8) {
 pub const DEPT: [str; 7] = ["Works", "Office", "Laboratory", "Drawing board", "Test track", "World", "Advertising"]
 pub const PIN: [str; 7] = ["Works", "Office", "Laboratory", "Drawing board", "Test track", "Factory and sales", "Advertising"]
 
-pub fn share_of(a: i64, b: i64) -> i64 { if b <= 0 { 0 } else { a * 100 / b } }
-
 fn choice(mut p: Page, move legend: str, op: u32, part: i32, names: [str], picked: u8, open: u8 -> bool) {
-    p.add(.Pick { legend: move legend, name: "p$part", cars: false })
+    p.add(.Pick { legend: move legend })
     for i in 0..names.len() {
         p.add(.PickOne { label: names[i].clone(), deed: Deed { op: op, a: part, b: i.to_i32() }, picked: i.to_u8() == picked, on: open(i.to_u8()) })
     }
@@ -184,7 +182,7 @@ fn title(mut p: Page, g: Game) {
     p.say("Detroit, January 1908. You have a brick shed, two showrooms and a hundred years to build the biggest car company in the world.")
     p.add(.Name { text: firm_typed(g) })
     livery_box(mut p, g.livery)
-    p.add(.Pick { legend: "Starting money", name: "level", cars: false })
+    p.add(.Pick { legend: "Starting money" })
     for (i, name) in [(0u8, "$$90,000, easy"), (1, "$$60,000, fair"), (2, "$$42,000, hard")] {
         p.add(.PickOne { label: name.clone(), deed: Deed { op: OP_LEVEL, a: i.to_i32() }, picked: g.level == i, on: true })
     }
@@ -434,7 +432,7 @@ fn test_panel(mut p: Page, g: Game) {
         p.close(.Row)
         return
     }
-    p.add(.Pick { legend: "Car", name: "car", cars: true })
+    p.add(.Pick { legend: "Car" })
     for i in 0..SLOTS {
         let m = g.models[i]
         if m.stage == EMPTY { continue }
@@ -449,7 +447,7 @@ fn test_panel(mut p: Page, g: Game) {
         p.stress(.Verdict, verdict(q), "", "")
         p.open(.Ratings)
         let r = ratings(m.design, y)
-        for i in 0..r.len() { p.add(.Mark { name: RATING[i].clone(), id: "r$i", value: r[i].to_i64() }) }
+        for i in 0..r.len() { p.add(.Mark { name: RATING[i].clone(), value: r[i].to_i64() }) }
         p.close(.Ratings)
         p.note("The mark at 50 is what buyers expect in ${1908 + g.turn / 12}. It moves up every year.")
     } else {
@@ -578,7 +576,7 @@ fn ads_panel(mut p: Page, g: Game) {
     for c in g.media { n += c.to_u64() }
     p.stress(.Sum, "Spending ", money(n.to_f64() * advert_price(y)), " a month")
     p.open(.Fame)
-    p.add(.Mark { name: "Buyers who know your name", id: "fame", value: (g.brand * 100.0).to_i64() })
+    p.add(.Mark { name: "Buyers who know your name", value: (g.brand * 100.0).to_i64() })
     p.close(.Fame)
     for c in 0..MEDIA {
         let r = reach_of(c, y)

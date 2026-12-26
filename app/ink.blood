@@ -7,6 +7,17 @@ const SHAPE_LEN: u64 = 20
 const SHAPE_BUFFERS: [u32; 7] = [80, 1, 4, 4, 4, 4, 4]
 const INK_SLOTS: [u32; 3] = [NUMBERS, PICTURE, SMOOTH]
 
+/// The departments' icons, in order, as SVG paths on a square of 24.
+const ICONS: [str; 7] = [
+    "<path d='M3 20V10l5 3v-3l5 3v-3l5 3V4h3v16z'/>",
+    "<path d='M5 3h14v18H5zM9 7h2M13 7h2M9 11h2M13 11h2M10 21v-5h4v5'/>",
+    "<path d='M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.500L14 9V3M7.500 15h9'/>",
+    "<path d='M4 20l4-1L19.500 7.500l-3-3L5 16zM14 7l3 3M12 20h8'/>",
+    "<path d='M12 21a9 9 0 1 1 9-9M12 12l4.500-4.500M12 7V5M7 12H5M17 17l2 2 3-4'/>",
+    "<path d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18'/>",
+    "<path d='M4 10v5h3l8 4V6l-8 4zM18.500 9.500a4 4 0 0 1 0 6M8 15v5h3v-3.500'/>",
+]
+
 const BOX: f32 = 0.0
 const GLYPH: f32 = 1.0
 const STROKE: f32 = 2.0
@@ -42,7 +53,7 @@ pub fn Ink.new(output: u32) -> Ink needs { Gpu } {
     let numbers = Gpu.buffer(HOLDS_NUMBERS, 16)
     let font = Font.new()
     let icons: Vec<Vec<f32>> = []
-    for i in marque.ICONS { icons.push(lines_of(i)) }
+    for i in ICONS { icons.push(lines_of(i)) }
     Ink {
         pipeline: Gpu.pipeline(Recipe { shader: shader, target: output, blend: OVER }, "ink_vs", "ink_fs", [layout], SHAPE_BUFFERS)
         group: Gpu.group(layout, INK_SLOTS, [numbers, font.view, Gpu.sampler(0)])

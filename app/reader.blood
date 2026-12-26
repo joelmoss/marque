@@ -54,7 +54,7 @@ fn spoken(item: marque.Item) -> Option<(u32, u32, str)> {
         .Standing { name, sold, share, .. } => "$name: ${marque.whole(sold)} sold, $share% of sales"
         .Gone { name, when } => "$name: bankrupt, $when"
         .ModelRow { name, about, sold, wanted, stock, prototype } => if prototype { "$name, $about: prototype" } else { "$name, $about: ${marque.whole(sold)} sold, ${marque.whole(wanted)} wanted, ${marque.whole(stock)} in stock" }
-        .Mark { name, id: _, value } => "$name: $value out of 100"
+        .Mark { name, value } => "$name: $value out of 100"
         .Progress { value } => "Progress: $value%"
         .Number { text } => text.clone()
         _ => return .None

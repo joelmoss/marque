@@ -1,5 +1,5 @@
-/// The rules. State is one flat struct with no pointers, so the host can save a game by copying
-/// its bytes, and a turn never allocates.
+/// The rules. State is one flat struct with no pointers, so saving a game is copying its bytes,
+/// and a turn never allocates.
 namespace marque
 
 pub const LANDS: u64 = 8
