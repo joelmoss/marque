@@ -354,3 +354,63 @@ fn aces(x: vec3f) -> vec3f { return clamp((x * (2.51 * x + .03)) / (x * (2.43 * 
   return vec4f(mix(vec3f(.082, .145, .122), c, u.fade), 1.);
 }
 "#
+
+pub const INK_WGSL: str = r#"// The interface's shapes, each one instance of a rectangle in pixels.
+struct Window { size: vec2f, spare: vec2f }
+@group(0) @binding(0) var<uniform> u: Window;
+@group(0) @binding(1) var sheet: texture_2d<f32>;
+@group(0) @binding(2) var smooth_sampler: sampler;
+
+struct Shape {
+  @location(0) rect: vec4f, @location(1) more: vec4f, @location(2) fill: vec4f, @location(3) edge: vec4f,
+  @location(4) how: vec4f, // kind, radius, edge width
+}
+struct Point {
+  @builtin(position) at: vec4f, @location(0) p: vec2f,
+  @location(1) @interpolate(flat) rect: vec4f, @location(2) @interpolate(flat) more: vec4f,
+  @location(3) @interpolate(flat) fill: vec4f, @location(4) @interpolate(flat) edge: vec4f, @location(5) @interpolate(flat) how: vec4f,
+}
+
+@vertex fn ink_vs(@builtin(vertex_index) i: u32, s: Shape) -> Point {
+  let c = vec2f(f32(i == 1u || i == 2u || i == 4u), f32(i == 2u || i == 4u || i == 5u));
+  let p = s.rect.xy + s.rect.zw * c;
+  return Point(vec4f(p.x / u.size.x * 2. - 1., 1. - p.y / u.size.y * 2., 0., 1.), p, s.rect, s.more, s.fill, s.edge, s.how);
+}
+
+@fragment fn ink_fs(i: Point) -> @location(0) vec4f {
+  let kind = i32(i.how.x + .5);
+  if (kind == 1) {
+    let uv = i.more.xy + (i.p - i.rect.xy) / i.rect.zw * i.more.zw;
+    return i.fill * textureSampleLevel(sheet, smooth_sampler, uv, 0.).r;
+  }
+  if (kind == 2) {
+    let a = i.p - i.more.xy; let b = i.more.zw - i.more.xy;
+    let d = length(a - b * clamp(dot(a, b) / max(dot(b, b), .0001), 0., 1.)) - i.how.y;
+    return i.fill * clamp(.5 - d, 0., 1.);
+  }
+  let mid = i.rect.zw * .5; let r = min(i.how.y, min(mid.x, mid.y));
+  let inner = i.p - i.rect.xy; let q = abs(inner - mid) - mid + r;
+  let d = min(max(q.x, q.y), 0.) + length(max(q, vec2f(0))) - r;
+  var fill = i.fill;
+  if (kind == 3) {
+    let t = inner / i.rect.zw; let w = vec3f(1);
+    switch i32(i.more.x + .5) {
+      case 1 { fill = vec4f(mix(fill.rgb, w, .5 * (1. - smoothstep(.08, .34, t.y * .94 + t.x * .12))), 1.); }
+      case 2 {
+        let g = t.x * .82 + t.y * .3;
+        fill = vec4f(mix(mix(fill.rgb, w, .38 * smoothstep(.1, .45, g)), fill.rgb * .75, smoothstep(.45, 1., g)), 1.);
+      }
+      case 3 {
+        let g = (t.x + t.y) * .5;
+        fill = vec4f(mix(mix(fill.rgb, vec3f(1., .84, .93), .6 * (1. - smoothstep(0., .45, g))), vec3f(.73, .87, 1.), .6 * smoothstep(.45, 1., g)), 1.);
+      }
+      default {}
+    }
+  }
+  var edge = i.edge;
+  if (kind == 3) { edge = vec4f(edge.rgb + fill.rgb * (1. - edge.a), 1.); }
+  if (kind == 4) { edge *= step(fract((inner.x + inner.y) / (i.how.z * 6.)), .6); }
+  let inside = select(1., clamp(.5 - d - i.how.z, 0., 1.), i.how.z > 0.);
+  return mix(edge, fill, inside) * clamp(.5 - d, 0., 1.);
+}
+"#

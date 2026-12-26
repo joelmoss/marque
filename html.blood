@@ -2,7 +2,7 @@
 /// `data-a="op,a,b"` or, for a control with its own value, `data-r="op,a"`.
 namespace marque
 
-const ICONS: [str; 7] = [
+pub const ICONS: [str; 7] = [
     "<path d='M3 20V10l5 3v-3l5 3v-3l5 3V4h3v16z'/>",
     "<path d='M5 3h14v18H5zM9 7h2M13 7h2M9 11h2M13 11h2M10 21v-5h4v5'/>",
     "<path d='M9 3h6M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.500L14 9V3M7.500 15h9'/>",

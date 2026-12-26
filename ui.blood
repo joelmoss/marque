@@ -182,7 +182,7 @@ fn title(mut p: Page, g: Game) {
     p.open(.Title)
     p.heading("Marque")
     p.say("Detroit, January 1908. You have a brick shed, two showrooms and a hundred years to build the biggest car company in the world.")
-    p.add(.Name { text: firm_or_blank(g) })
+    p.add(.Name { text: firm_typed(g) })
     livery_box(mut p, g.livery)
     p.add(.Pick { legend: "Starting money", name: "level", cars: false })
     for (i, name) in [(0u8, "$$90,000, easy"), (1, "$$60,000, fair"), (2, "$$42,000, hard")] {
@@ -196,7 +196,9 @@ fn title(mut p: Page, g: Game) {
     p.close(.Title)
 }
 
-fn firm_or_blank(g: Game) -> str { if g.name[0] == 0 { "" } else { firm_name(g) } }
+/// The name as the player has typed it so far, which may be nothing.
+pub fn firm_typed(g: Game) -> str { if g.name[0] == 0 { "" } else { firm_name(g) } }
+pub fn firm_length(g: Game) -> u64 { firm_typed(g).len() }
 
 fn ending(mut p: Page, g: Game) {
     if g.phase == 2 {

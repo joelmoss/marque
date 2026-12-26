@@ -17,8 +17,6 @@ pub fn main() -> u8 {
         let path = after(args, "--shot")
         if path != "" { return shot(args, path) }
         let frames = std.num.parse_u64(after(args, "--frames")) ?? 0
-        let hidden = false
-        for a in args { if a == "--hidden" { hidden = true } }
-        play(hidden, frames)
+        play(has(args, "--hidden"), frames)
     }
 }

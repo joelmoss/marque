@@ -1,0 +1,310 @@
+/// Draws the interface's shapes: boxes, text, lines and icons. Everything is asked for in points and
+/// collected into one list, which the GPU draws in order.
+namespace marque.app
+
+/// Floats per shape, in the order the shader reads them.
+const SHAPE_LEN: u64 = 20
+const SHAPE_BUFFERS: [u32; 7] = [80, 1, 4, 4, 4, 4, 4]
+const INK_SLOTS: [u32; 3] = [NUMBERS, PICTURE, SMOOTH]
+
+const BOX: f32 = 0.0
+const GLYPH: f32 = 1.0
+const STROKE: f32 = 2.0
+const SHEEN: f32 = 3.0
+const DASHED: f32 = 4.0
+
+/// Colours are red, green, blue and opacity, from 0 to 255 each, from the top byte down.
+const NOTHING: u32 = 0
+
+/// Shapes from `from` on are cut to a part of the window, in pixels.
+@derive(Copy)
+struct Cut { from: u32, x: u32, y: u32, w: u32, h: u32 }
+
+pub struct Ink {
+    font: Font
+    pipeline: u64
+    group: u64
+    numbers: u64
+    buffer: u64 = 0
+    room: u64 = 0
+    shapes: Vec<f32>
+    cuts: Vec<Cut>
+    /// Pixels per point.
+    scale: f32 = 1.0
+    w: u32 = 0
+    h: u32 = 0
+    icons: Vec<Vec<f32>>
+}
+
+pub fn Ink.new(output: u32) -> Ink needs { Gpu } {
+    let shader = Gpu.shader(INK_WGSL)
+    let layout = Gpu.layout(INK_SLOTS)
+    let numbers = Gpu.buffer(HOLDS_NUMBERS, 16)
+    let font = Font.new()
+    let icons: Vec<Vec<f32>> = []
+    for i in marque.ICONS { icons.push(lines_of(i)) }
+    Ink {
+        pipeline: Gpu.pipeline(Recipe { shader: shader, target: output, blend: OVER }, "ink_vs", "ink_fs", [layout], SHAPE_BUFFERS)
+        group: Gpu.group(layout, INK_SLOTS, [numbers, font.view, Gpu.sampler(0)])
+        numbers: numbers, font: move font, shapes: Vec.with_capacity(SHAPE_LEN * 2048), cuts: [], icons: move icons
+    }
+}
+
+/// Starts a new frame for a window of `w` by `h` pixels.
+pub fn Ink.begin(mut k: Ink, w: u32, h: u32, scale: f32) {
+    k.w = w
+    k.h = h
+    k.scale = scale
+    k.shapes.clear()
+    k.cuts.clear()
+    k.cuts.push(Cut { from: 0, x: 0, y: 0, w: w, h: h })
+}
+
+/// Draws the frame's shapes over what `to` already shows.
+pub fn Ink.flush(mut k: Ink, to: u64) needs { Gpu } {
+    let count = k.shapes.len() / SHAPE_LEN
+    if count == 0 { return }
+    if k.shapes.len() > k.room {
+        Gpu.free(FREE_BUFFER, k.buffer)
+        k.room = k.shapes.len() * 2
+        k.buffer = Gpu.buffer(HOLDS_VERTICES, k.room * 4)
+    }
+    Gpu.write(k.buffer, 0, k.shapes.view_of())
+    Gpu.write(k.numbers, 0, [k.w.to_f32(), k.h.to_f32(), 0.0, 0.0])
+    Gpu.pass(to, 0, 0, 1, 0)
+    Gpu.use_pipeline(k.pipeline)
+    Gpu.bind(0, k.group)
+    Gpu.vertices(0, k.buffer)
+    for i in 0..k.cuts.len() {
+        let c = k.cuts[i]
+        let end = if i + 1 < k.cuts.len() { k.cuts[i + 1].from } else { count.to_u32() }
+        if end == c.from || c.w == 0 || c.h == 0 { continue }
+        Gpu.clip(c.x, c.y, c.w, c.h)
+        Gpu.draw(0, 6, c.from, end - c.from)
+    }
+}
+
+/// Cuts everything after this to `a`, until `uncut`.
+pub fn Ink.cut(mut k: Ink, a: Area) {
+    let x = std.f32.clamp(a.x * k.scale, 0.0, k.w.to_f32()).to_u32()
+    let y = std.f32.clamp(a.y * k.scale, 0.0, k.h.to_f32()).to_u32()
+    let r = std.f32.clamp((a.x + a.w) * k.scale, 0.0, k.w.to_f32()).to_u32()
+    let b = std.f32.clamp((a.y + a.h) * k.scale, 0.0, k.h.to_f32()).to_u32()
+    k.cuts.push(Cut { from: (k.shapes.len() / SHAPE_LEN).to_u32(), x: x, y: y, w: std.num.max(r, x) - x, h: std.num.max(b, y) - y })
+}
+pub fn Ink.uncut(mut k: Ink) { k.cuts.push(Cut { from: (k.shapes.len() / SHAPE_LEN).to_u32(), x: 0, y: 0, w: k.w, h: k.h }) }
+
+fn put_color(mut out: Vec<f32>, c: u32) {
+    let a = (c & 255).to_f32() / 255.0
+    out.push((c >> 24).to_f32() / 255.0 * a)
+    out.push(((c >> 16) & 255).to_f32() / 255.0 * a)
+    out.push(((c >> 8) & 255).to_f32() / 255.0 * a)
+    out.push(a)
+}
+
+fn Ink.shape(mut k: Ink, x: f32, y: f32, w: f32, h: f32, more: [f32; 4], fill: u32, edge: u32, kind: f32, radius: f32, width: f32) {
+    for v in [x, y, w, h] { k.shapes.push(v) }
+    for v in more { k.shapes.push(v) }
+    put_color(mut k.shapes, fill)
+    put_color(mut k.shapes, edge)
+    for v in [kind, radius, width, 0.0] { k.shapes.push(v) }
+}
+
+/// Lands an edge on a whole pixel, so that boxes are crisp.
+fn Ink.snap(k: Ink, v: f32) -> f32 { std.f32.floor(v * k.scale + 0.5) }
+
+pub fn Ink.box(mut k: Ink, a: Area, fill: u32, radius: f32 = 0.0, edge: u32 = NOTHING, width: f32 = 0.0, dashed: bool = false) {
+    let x = k.snap(a.x)
+    let y = k.snap(a.y)
+    let s = k.scale
+    let line = if width > 0.0 { std.f32.max(1.0, std.f32.floor(width * s + 0.5)) } else { 0.0 }
+    k.shape(x, y, k.snap(a.x + a.w) - x, k.snap(a.y + a.h) - y, [0.0; 4], fill, if width > 0.0 { edge } else { fill }, if dashed { DASHED } else { BOX }, radius * s, line)
+}
+
+/// A box of paint that catches the light as its finish does.
+pub fn Ink.sheen(mut k: Ink, a: Area, fill: u32, radius: f32, edge: u32, finish: u8) {
+    let x = k.snap(a.x)
+    let y = k.snap(a.y)
+    k.shape(x, y, k.snap(a.x + a.w) - x, k.snap(a.y + a.h) - y, [finish.to_f32(), 0.0, 0.0, 0.0], fill, edge, SHEEN, radius * k.scale, k.scale)
+}
+
+pub fn Ink.line(mut k: Ink, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: u32) {
+    let s = k.scale
+    let r = width * s / 2.0
+    let l = std.f32.min(x0, x1) * s - r - 1.0
+    let t = std.f32.min(y0, y1) * s - r - 1.0
+    k.shape(l, t, std.f32.abs(x1 - x0) * s + r * 2.0 + 2.0, std.f32.abs(y1 - y0) * s + r * 2.0 + 2.0, [x0 * s, y0 * s, x1 * s, y1 * s], color, NOTHING, STROKE, r, 0.0)
+}
+
+/// Writes text with its letters standing on `y`. Returns how wide it was.
+pub fn Ink.text(mut k: Ink, x: f32, y: f32, text: str, size: f32, weight: u8, color: u32, spacing: f32 = 0.0) -> f32 needs { Gpu } {
+    let px = size * k.scale
+    let unit = px / k.font.units
+    let pen = x * k.scale
+    let stand = k.snap(y)
+    let before: Option<u64> = .None
+    let sheet = SHEET.to_f32()
+    for c in std.text.chars(text) {
+        let g = k.font.glyph(c)
+        if before is .Some(b) { pen += k.font.kern(weight, b, g) * unit }
+        let whole = std.f32.floor(pen)
+        let quarter = ((pen - whole) * 4.0).to_u32()
+        let s = k.font.spot(weight, g, px, quarter)
+        if s.w > 0 {
+            k.shape(whole + s.left.to_f32(), stand - s.top.to_f32(), s.w.to_f32(), s.h.to_f32(),
+                [s.x.to_f32() / sheet, s.y.to_f32() / sheet, s.w.to_f32() / sheet, s.h.to_f32() / sheet], color, NOTHING, GLYPH, 0.0, 0.0)
+        }
+        pen += k.font.data[k.font.start(weight, g)].to_f32() * unit + spacing * px
+        before = .Some(g)
+    }
+    pen / k.scale - x
+}
+
+/// Draws department `i`'s icon in a square `size` across.
+pub fn Ink.icon(mut k: Ink, i: u64, x: f32, y: f32, size: f32, width: f32, color: u32) {
+    let u = size / 24.0
+    for at in 0..k.icons[i].len() / 4 {
+        let p = [k.icons[i][at * 4], k.icons[i][at * 4 + 1], k.icons[i][at * 4 + 2], k.icons[i][at * 4 + 3]]
+        k.line(x + p[0] * u, y + p[1] * u, x + p[2] * u, y + p[3] * u, width, color)
+    }
+}
+
+// ---- Icons --------------------------------------------------------------------------------------
+
+/// Reads the numbers and commands of an SVG path.
+struct Reader { text: str, at: u64 = 0 }
+
+fn Reader.skip(mut r: Reader) { while r.at < r.text.len() && (r.text.byte(r.at) == ' ' || r.text.byte(r.at) == ',') { r.at += 1 } }
+
+fn Reader.more(mut r: Reader) -> bool {
+    r.skip()
+    if r.at >= r.text.len() { return false }
+    let c = r.text.byte(r.at)
+    c == '-' || c == '.' || (c >= '0' && c <= '9')
+}
+
+fn Reader.number(mut r: Reader) -> f32 {
+    r.skip()
+    let sign: f32 = 1.0
+    if r.at < r.text.len() && r.text.byte(r.at) == '-' {
+        sign = -1.0
+        r.at += 1
+    }
+    let v: f32 = 0.0
+    let place: f32 = 0.0
+    while r.at < r.text.len() {
+        let c = r.text.byte(r.at)
+        if c == '.' && place == 0.0 { place = 1.0 } else if c >= '0' && c <= '9' {
+            v = v * 10.0 + (c - '0').to_f32()
+            place *= 10.0
+        } else { break }
+        r.at += 1
+    }
+    sign * v / std.f32.max(place, 1.0)
+}
+
+/// The straight lines, as four numbers each, that draw an icon. Curves become short ones.
+fn lines_of(icon: str) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let from = std.text.find(icon, "d='") ?? 0
+    let r = Reader { text: icon[from + 3..icon.len() - 3].clone() }
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let sx: f32 = 0.0
+    let sy: f32 = 0.0
+    while r.at < r.text.len() {
+        r.skip()
+        if r.at >= r.text.len() { break }
+        let c = r.text.byte(r.at)
+        r.at += 1
+        let near = c >= 'a'
+        let kind = if near { c - 32 } else { c }
+        if kind == 'Z' {
+            for v in [x, y, sx, sy] { out.push(v) }
+            x = sx
+            y = sy
+            continue
+        }
+        let first = true
+        while r.more() {
+            let ox: f32 = if near { x } else { 0.0 }
+            let oy: f32 = if near { y } else { 0.0 }
+            let nx = x
+            let ny = y
+            if kind == 'M' || kind == 'L' {
+                nx = ox + r.number()
+                ny = oy + r.number()
+                if kind == 'M' && first {
+                    x = nx
+                    y = ny
+                    sx = x
+                    sy = y
+                    first = false
+                    continue
+                }
+                for v in [x, y, nx, ny] { out.push(v) }
+            } else if kind == 'H' {
+                nx = ox + r.number()
+                for v in [x, y, nx, ny] { out.push(v) }
+            } else if kind == 'V' {
+                ny = oy + r.number()
+                for v in [x, y, nx, ny] { out.push(v) }
+            } else if kind == 'C' {
+                let ax = ox + r.number()
+                let ay = oy + r.number()
+                let bx = ox + r.number()
+                let by = oy + r.number()
+                nx = ox + r.number()
+                ny = oy + r.number()
+                let px = x
+                let py = y
+                for i in 1..=10u64 {
+                    let t = i.to_f32() / 10.0
+                    let u = 1.0 - t
+                    let qx = u * u * u * x + 3.0 * u * u * t * ax + 3.0 * u * t * t * bx + t * t * t * nx
+                    let qy = u * u * u * y + 3.0 * u * u * t * ay + 3.0 * u * t * t * by + t * t * t * ny
+                    for v in [px, py, qx, qy] { out.push(v) }
+                    px = qx
+                    py = qy
+                }
+            } else if kind == 'A' {
+                let radius = r.number()
+                let _ = r.number()
+                let _ = r.number()
+                let large = r.number() > 0.5
+                let sweep = r.number() > 0.5
+                nx = ox + r.number()
+                ny = oy + r.number()
+                arc(mut out, x, y, nx, ny, radius, large, sweep)
+            } else { break }
+            x = nx
+            y = ny
+        }
+    }
+    out
+}
+
+/// Part of a circle between two points.
+fn arc(mut out: Vec<f32>, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, large: bool, sweep: bool) {
+    let hx = (x1 - x0) / 2.0
+    let hy = (y1 - y0) / 2.0
+    let half = std.f32.sqrt(hx * hx + hy * hy)
+    if half == 0.0 { return }
+    let r = std.f32.max(radius, half)
+    let off = std.f32.sqrt(std.f32.max(r * r - half * half, 0.0)) / half * (if large == sweep { -1.0 } else { 1.0 })
+    let cx = x0 + hx - hy * off
+    let cy = y0 + hy + hx * off
+    let a = std.f32.atan2(y0 - cy, x0 - cx)
+    let turn = std.f32.atan2(y1 - cy, x1 - cx) - a
+    if sweep && turn < 0.0 { turn += std.f32.TAU }
+    if !sweep && turn > 0.0 { turn -= std.f32.TAU }
+    let px = x0
+    let py = y0
+    let steps = (std.f32.abs(turn) * 5.0).to_u64() + 2
+    for i in 1..=steps {
+        let (s, c) = std.f32.sin_cos(a + turn * i.to_f32() / steps.to_f32())
+        for v in [px, py, cx + c * r, cy + s * r] { out.push(v) }
+        px = cx + c * r
+        py = cy + s * r
+    }
+}

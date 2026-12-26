@@ -1,0 +1,232 @@
+/// Overpass: measuring text, and drawing its glyphs into a picture the GPU can read.
+namespace marque.app
+
+const SHEET: u32 = 2048
+/// Clear pixels round each glyph, so that its neighbours never bleed in.
+const MARGIN: u32 = 1
+const GREY: u32 = 5
+
+const REGULAR: u8 = 0
+const SEMIBOLD: u8 = 1
+const BOLD: u8 = 2
+const EXTRABOLD: u8 = 3
+const BLACK: u8 = 4
+
+/// Where a drawn glyph sits in the sheet, and where to put it beside the pen, in pixels.
+@derive(Copy)
+struct Spot { x: u32, y: u32, w: u32, h: u32, left: i32, top: i32 }
+
+pub struct Font {
+    data: Vec<i32>
+    units: f32
+    ascent: f32
+    descent: f32
+    glyphs: u64
+    /// Where each weight's glyphs start in `data`, one after another.
+    starts: Vec<u64>
+    /// Adjustment between pairs, by weight, left glyph and right glyph.
+    kerns: Vec<i16>
+    sheet: u64
+    view: u64
+    made: Map<u64, Spot>
+    x: u32 = 0
+    y: u32 = 0
+    row: u32 = 0
+    /// Room to draw one glyph.
+    cover: Vec<f32>
+    pixels: Vec<u8>
+}
+
+pub fn Font.new() -> Font needs { Gpu } {
+    let raw: Vec<u8> = std.enc.base64_decode_vec(OUTLINES, .Standard) ?? []
+    let d: Vec<i32> = Vec.with_capacity(raw.len() / 2)
+    for i in 0..raw.len() / 2 {
+        let v = raw[i * 2].to_i32() | (raw[i * 2 + 1].to_i32() << 8)
+        d.push(if v >= 32768 { v - 65536 } else { v })
+    }
+    let glyphs = d[3].to_u64()
+    let weights = d[4].to_u64()
+    let starts: Vec<u64> = Vec.with_capacity(glyphs * weights)
+    let kerns: Vec<i16> = Vec.with_capacity(glyphs * glyphs * weights)
+    for _ in 0..glyphs * glyphs * weights { kerns.push(0) }
+    let at = 5 + glyphs
+    for w in 0..weights {
+        at += 1
+        for _ in 0..glyphs {
+            starts.push(at)
+            at += 2 + d[at + 1].to_u64() * 6
+        }
+        let pairs = d[at].to_u64()
+        for k in 0..pairs {
+            let pair = (d[at + 1 + k * 2] & 65535).to_u64()
+            kerns[(w * glyphs + pair / 256) * glyphs + pair % 256] = d[at + 2 + k * 2].to_i16()
+        }
+        at += 1 + pairs * 2
+    }
+    let sheet = Gpu.texture(SHEET, SHEET, GREY, 1, 1, 0)
+    Font {
+        units: d[0].to_f32(), ascent: d[1].to_f32(), descent: d[2].to_f32(), glyphs: glyphs
+        data: move d, starts: move starts, kerns: move kerns
+        sheet: sheet, view: Gpu.view(sheet, 0, 1), made: Map.new(), cover: [], pixels: []
+    }
+}
+
+/// The glyph for a character. Anything Overpass was not baked with shows as a question mark.
+fn Font.glyph(f: Font, c: u32) -> u64 {
+    if c >= 32 && c < 127 { return (c - 32).to_u64() }
+    for i in 95..f.glyphs { if f.data[5 + i] == c.to_i32() { return i } }
+    31
+}
+
+fn Font.kern(f: Font, weight: u8, left: u64, right: u64) -> f32 {
+    f.kerns[(weight.to_u64() * f.glyphs + left) * f.glyphs + right].to_f32()
+}
+
+fn Font.start(f: Font, weight: u8, glyph: u64) -> u64 { f.starts[weight.to_u64() * f.glyphs + glyph] }
+
+/// How wide text is, in the units of `size`. `spacing` is a share of the size, as in CSS.
+pub fn Font.width(f: Font, text: str, size: f32, weight: u8, spacing: f32 = 0.0) -> f32 {
+    let sum: f32 = 0.0
+    let before: Option<u64> = .None
+    for c in std.text.chars(text) {
+        let g = f.glyph(c)
+        if before is .Some(b) { sum += f.kern(weight, b, g) }
+        sum += f.data[f.start(weight, g)].to_f32() + spacing * f.units
+        before = .Some(g)
+    }
+    sum * size / f.units
+}
+
+/// From the top of a line `height` tall down to where its letters stand.
+pub fn Font.baseline(f: Font, size: f32, height: f32) -> f32 {
+    (height - (f.ascent - f.descent) * size / f.units) / 2.0 + f.ascent * size / f.units
+}
+
+/// A glyph in the sheet, drawn there the first time it is wanted. `size` is in pixels, and
+/// `quarter` is how many quarter pixels right of a whole one it starts.
+fn Font.spot(mut f: Font, weight: u8, glyph: u64, size: f32, quarter: u32) -> Spot needs { Gpu } {
+    let tenths = (size * 10.0 + 0.5).to_u64()
+    let key = ((tenths * 8 + weight.to_u64()) * 256 + glyph) * 4 + quarter.to_u64()
+    let known: Option<Spot> = try { .Some(f.made.get(key)?) } catch { std.NotFound {..} => .None }
+    if known is .Some(s) { return s }
+    let start = f.start(weight, glyph)
+    let curves = f.data[start + 1].to_u64()
+    let k = size / f.units
+    let s = Spot { x: 0, y: 0, w: 0, h: 0, left: 0, top: 0 }
+    if curves > 0 {
+        let lx: i32 = 32767
+        let hx: i32 = -32768
+        let ly: i32 = 32767
+        let hy: i32 = -32768
+        for i in 0..curves * 3 {
+            let x = f.data[start + 2 + i * 2]
+            let y = f.data[start + 3 + i * 2]
+            lx = std.num.min(lx, x)
+            hx = std.num.max(hx, x)
+            ly = std.num.min(ly, y)
+            hy = std.num.max(hy, y)
+        }
+        let nudge = quarter.to_f32() / 4.0
+        let left = std.f32.floor(lx.to_f32() * k + nudge)
+        let top = std.f32.ceil(hy.to_f32() * k)
+        let w = (std.f32.ceil(hx.to_f32() * k + nudge) - left).to_u32() + 1
+        let h = (top - std.f32.floor(ly.to_f32() * k)).to_u32() + 1
+        // The next row starts below the tallest glyph so far. A full sheet starts again from empty.
+        if f.x + w + MARGIN > SHEET {
+            f.x = 0
+            f.y += f.row
+            f.row = 0
+        }
+        if f.y + h + MARGIN > SHEET {
+            f.made.clear()
+            f.x = 0
+            f.y = 0
+            f.row = 0
+        }
+        s = Spot { x: f.x, y: f.y, w: w, h: h, left: left.to_i32(), top: top.to_i32() }
+        f.x += w + MARGIN
+        f.row = std.num.max(f.row, h + MARGIN)
+
+        let wide = w.to_u64() + 2
+        f.cover.clear()
+        for _ in 0..wide * h.to_u64() { f.cover.push(0.0) }
+        let steps = std.num.clamp((size / 12.0).to_u64() + 2, 3, 12)
+        for c in 0..curves {
+            let at = start + 2 + c * 6
+            let x0 = f.data[at].to_f32() * k + nudge - left
+            let y0 = top - f.data[at + 1].to_f32() * k
+            let xc = f.data[at + 2].to_f32() * k + nudge - left
+            let yc = top - f.data[at + 3].to_f32() * k
+            let x1 = f.data[at + 4].to_f32() * k + nudge - left
+            let y1 = top - f.data[at + 5].to_f32() * k
+            let px = x0
+            let py = y0
+            for i in 1..=steps {
+                let t = i.to_f32() / steps.to_f32()
+                let u = 1.0 - t
+                let x = u * u * x0 + 2.0 * u * t * xc + t * t * x1
+                let y = u * u * y0 + 2.0 * u * t * yc + t * t * y1
+                edge(mut f.cover, wide, h.to_u64(), px, py, x, y)
+                px = x
+                py = y
+            }
+        }
+        f.pixels.clear()
+        for row in 0..h.to_u64() {
+            let sum: f32 = 0.0
+            for col in 0..w.to_u64() {
+                sum += f.cover[row * wide + col]
+                f.pixels.push((std.f32.min(std.f32.abs(sum), 1.0) * 255.0 + 0.5).to_u8())
+            }
+        }
+        Gpu.fill(f.sheet, s.x, s.y, w, h, f.pixels.view_of())
+    }
+    f.made.insert(key, s)
+    s
+}
+
+/// Adds one straight edge to a glyph's coverage. Each cell holds how much the area to its right
+/// changes, so a running sum along a row gives how much of each pixel is inside.
+fn edge(mut a: Vec<f32>, wide: u64, high: u64, ax: f32, ay: f32, bx: f32, by: f32) {
+    if ay == by { return }
+    let down = ay < by
+    let x0 = if down { ax } else { bx }
+    let y0 = if down { ay } else { by }
+    let x1 = if down { bx } else { ax }
+    let y1 = if down { by } else { ay }
+    let sign: f32 = if down { 1.0 } else { -1.0 }
+    let slope = (x1 - x0) / (y1 - y0)
+    let x = x0
+    let last = std.num.min(std.f32.ceil(y1).to_u64(), high)
+    for row in y0.to_u64()..last {
+        let dy = std.f32.min(row.to_f32() + 1.0, y1) - std.f32.max(row.to_f32(), y0)
+        let next = x + slope * dy
+        let d = dy * sign
+        let l = std.f32.max(std.f32.min(x, next), 0.0)
+        let r = std.f32.max(std.f32.max(x, next), 0.0)
+        let from = std.f32.floor(l)
+        let i = from.to_u64()
+        let end = std.f32.ceil(r).to_u64()
+        let at = row * wide + i
+        if end <= i + 1 {
+            let mid = 0.5 * (l + r) - from
+            a[at] += d - d * mid
+            a[at + 1] += d * mid
+        } else {
+            let s = 1.0 / (r - l)
+            let lf = l - from
+            let first = 0.5 * s * (1.0 - lf) * (1.0 - lf)
+            let rf = r - std.f32.ceil(r) + 1.0
+            let final_part = 0.5 * s * rf * rf
+            a[at] += d * first
+            if end == i + 2 { a[at + 1] += d * (1.0 - first - final_part) } else {
+                let second = s * (1.5 - lf)
+                a[at + 1] += d * (second - first)
+                for k in 2..end - i - 1 { a[at + k] += d * s }
+                a[at + end - i - 1] += d * (1.0 - second - (end - i - 3).to_f32() * s - final_part)
+            }
+            a[at + end - i] += d * final_part
+        }
+        x = next
+    }
+}

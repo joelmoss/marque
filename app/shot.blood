@@ -1,8 +1,9 @@
 /// Draws one still to a PNG without opening a window, for checking the picture on any machine:
 ///
-///     marque --shot out.png [--size 1440x900] [--do "20,42,0;2,0,0"]
+///     marque --shot out.png [--size 1440x900] [--scale 2] [--do "20,42,0;2,0,0"] [--keys "9,9,32"]
 ///
-/// `--do` lists actions to take first, each an operation and its two numbers.
+/// `--do` lists actions to take first, each an operation and its two numbers. `--keys` then presses
+/// keys, by SDL's codes. `--bare` leaves the interface out.
 namespace marque.app
 
 const RGBA8: u32 = 3
@@ -11,6 +12,11 @@ const RGBA8: u32 = 3
 fn after(args: [str], name: str) -> str {
     for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return args[i + 1].clone() } }
     ""
+}
+
+fn has(args: [str], name: str) -> bool {
+    for a in args { if a == name { return true } }
+    false
 }
 
 pub fn shot(args: [str], path: str) -> u8 needs { Gpu, std.sys.Fs, std.sys.Stdio } {
@@ -24,22 +30,35 @@ pub fn shot(args: [str], path: str) -> u8 needs { Gpu, std.sys.Fs, std.sys.Stdio
             w = std.num.parse_u32(wh[0])?
             h = std.num.parse_u32(wh[1])?
         }
-        let g = marque.Game {}
+        let scale = if after(args, "--scale") == "" { 1 } else { std.num.parse_u32(after(args, "--scale"))? }
+        let t = Table.new(RGBA8)
+        let refused = fault()
+        if refused != "" {
+            std.sys.Stdio.eprintln("Marque could not set up its drawing. $refused")
+            return 1
+        }
         for step in std.text.split(after(args, "--do"), ";") {
             if step == "" { continue }
             let n = std.text.split(step, ",")
             if n.len() != 3 { fail std.Malformed { at: 0 } }
-            let _ = marque.act(mut g, std.num.parse_u32(n[0])?, std.num.parse_i32(n[1])?, std.num.parse_i32(n[2])?)
+            let _ = marque.act(mut t.game, std.num.parse_u32(n[0])?, std.num.parse_i32(n[1])?, std.num.parse_i32(n[2])?)
         }
-
-        let r = Renderer.new(RGBA8)
-        let p = Picture.new()
-        let ww = w.to_f32()
-        let wh = h.to_f32()
-        let stage = if g.phase == 0 { Area { x: 492.0, y: 0.0, w: ww - 492.0, h: wh } } else { Area { x: 0.0, y: 64.0, w: ww - 408.0, h: wh - 150.0 } }
-        p.advance(g, mut r, 0.0, ww, wh, stage, true)
+        let size_ = Size { w: w, h: h, px_w: w * scale, px_h: h * scale }
+        w = size_.px_w
+        h = size_.px_h
         let to = Gpu.texture(w, h, RGBA8, 1, 1, 1)
-        p.draw(g, mut r, Gpu.view(to, 0, 1), w, h)
+        let view = Gpu.view(to, 0, 1)
+        t.frame(view, size_, 0.0, true)
+        // Keys act on what the last frame showed, so each one needs a frame of its own.
+        for key in std.text.split(after(args, "--keys"), ",") {
+            if key == "" { continue }
+            t.desk.key(mut t.game, std.num.parse_u32(key)?, 0, false)
+            t.frame(view, size_, 0.0, true)
+        }
+        if has(args, "--bare") {
+            t.desk.arrange(t.game, size_.w.to_f32(), size_.h.to_f32())
+            t.picture.draw(t.game, mut t.renderer, view, w, h)
+        }
 
         let pixels: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
         for _ in 0..w.to_u64() * h.to_u64() * 4 { pixels.push(0) }

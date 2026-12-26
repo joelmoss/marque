@@ -6,6 +6,63 @@ const LEAST_H: u32 = 560
 
 /// How long a frame may count for, so a pause does not throw the camera.
 const LONGEST: f32 = 0.1
+/// Seconds between months while they run by themselves.
+const MONTH: f32 = 0.9
+
+/// The game and everything that shows it.
+pub struct Table {
+    pub game: marque.Game
+    pub desk: Desk
+    picture: Picture
+    renderer: Renderer
+    ink: Ink
+    /// Since the last month that ran by itself.
+    waited: f32 = 0.0
+}
+
+pub fn Table.new(format: u32) -> Table needs { Gpu } {
+    Table { game: marque.Game {}, desk: Desk.new(), picture: Picture.new(), renderer: Renderer.new(format), ink: Ink.new(format) }
+}
+
+/// Moves on by `dt` seconds and draws a frame on `to`. `still` leaves out everything that moves.
+pub fn Table.frame(mut t: Table, to: u64, size: Size, dt: f32, still: bool) needs { Gpu } {
+    let w = size.w.to_f32()
+    let h = size.h.to_f32()
+    if t.desk.running && t.game.phase == 1 {
+        t.waited += dt
+        if t.waited >= MONTH {
+            t.waited = 0.0
+            t.desk.end_month(mut t.game)
+        }
+    } else { t.waited = MONTH }
+    t.desk.arrange(t.game, w, h)
+    t.picture.advance(t.game, mut t.renderer, dt, w, h, t.desk.stage, still)
+    t.picture.draw(t.game, mut t.renderer, to, size.px_w, size.px_h)
+    t.ink.begin(size.px_w, size.px_h, size.px_w.to_f32() / w)
+    t.desk.draw(mut t.ink, t.game, t.picture, w, h, dt, still)
+    t.ink.flush(to)
+}
+
+/// Takes one event. Returns false when it asks to leave.
+pub fn Table.event(mut t: Table, e: Event) -> bool needs { Win } {
+    match e.kind {
+        EV_QUIT => return false
+        EV_KEYED => t.desk.key(mut t.game, e.key, e.mods, e.button != 0)
+        EV_TYPED => {
+            let said: [u8; 256] = [0; 256]
+            let n = Win.typed(mut said)
+            t.desk.typed(mut t.game, std.text.from_utf8_slice(said[..n]) ?? "")
+        }
+        EV_PADDED => t.desk.pad(mut t.game, e.button)
+        EV_BLURRED => t.desk.let_go()
+        EV_MOVED => t.desk.pointer(mut t.game, mut t.picture, e)
+        EV_PRESSED => t.desk.pointer(mut t.game, mut t.picture, e)
+        EV_RELEASED => t.desk.pointer(mut t.game, mut t.picture, e)
+        EV_WHEELED => t.desk.pointer(mut t.game, mut t.picture, e)
+        _ => {}
+    }
+    true
+}
 
 /// Plays until the window closes. `hidden` keeps the window off the screen, and `frames` above 0
 /// stops after that many, so the whole path to the display can be checked by a script.
@@ -25,29 +82,35 @@ pub fn play(hidden: bool, frames: u64) -> u8 needs { Gpu, Win, std.sys.Stdio } {
         return 1
     }
 
-    let g = marque.Game {}
-    let r = Renderer.new(format)
-    let p = Picture.new()
+    let t = Table.new(format)
+    // Using something the GPU refused ends the program without a word, so ask first.
+    let refused = fault()
+    if refused != "" {
+        std.sys.Stdio.eprintln("Marque could not set up its drawing. $refused")
+        Win.close()
+        return 1
+    }
     let size = Size {}
     let shown = Size {}
     let last = std.perf.now_ns()
     let drawn: u64 = 0
     let missed: u64 = 0
-    let dragging = false
+    let typing = false
+    let cursor: u32 = 0
     let open = true
     while open {
         let e = Event {}
-        while Win.next(0, mut e) != 0 {
-            match e.kind {
-                1 => open = false
-                3 => if dragging { p.drag(e.dx, e.dy) }
-                4 => dragging = true
-                5 => dragging = false
-                6 => p.closer(0.0 - e.dy * 0.05)
-                9 => dragging = false
-                _ => {}
-            }
+        while Win.next(0, mut e) != 0 { if !t.event(e) { open = false } }
+        match t.desk.ask {
+            // Any number will do for a seed, and no two games start on the same nanosecond.
+            .Start => t.desk.perform(mut t.game, marque.Deed { op: marque.OP_START, a: (std.perf.now_ns() & 0x3FFFFFFF).to_i32() })
+            .Continue => {}
+            .Fullscreen => Win.fullscreen(1 - Win.is_fullscreen())
+            .Quit => open = false
+            .Nothing => {}
         }
+        t.desk.ask = .Nothing
+
         Win.size(mut size)
         if size.px_w != shown.px_w || size.px_h != shown.px_h {
             if size.px_w > 0 && size.px_h > 0 { Gpu.fit(size.px_w, size.px_h) }
@@ -62,17 +125,23 @@ pub fn play(hidden: bool, frames: u64) -> u8 needs { Gpu, Win, std.sys.Stdio } {
             // Covered or minimised: wait for something to happen rather than spin.
             missed += 1
             if frames > 0 && missed > 200 { break }
-            let _ = Win.next(50, mut e)
-            if e.kind == EV_QUIT { open = false }
+            if Win.next(50, mut e) != 0 { if !t.event(e) { open = false } }
             continue
         }
-        let w = size.w.to_f32()
-        let h = size.h.to_f32()
-        p.advance(g, mut r, dt, w, h, Area { x: 0.0, y: 0.0, w: w, h: h }, false)
-        p.draw(g, mut r, to, size.px_w, size.px_h)
+        t.frame(to, size, dt, false)
         Gpu.present()
         drawn += 1
         if frames > 0 && drawn >= frames { open = false }
+
+        if t.desk.typing() != typing {
+            typing = !typing
+            Win.typing(if typing { 1 } else { 0 }, 0, 0, 1, 1)
+        }
+        let want = t.desk.cursor()
+        if want != cursor {
+            cursor = want
+            Win.cursor(want)
+        }
     }
     let wrong = fault()
     Win.close()

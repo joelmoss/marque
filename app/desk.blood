@@ -1,0 +1,1162 @@
+/// The interface: lays out the game's pages, draws them, and turns input into deeds. The layout is
+/// done afresh each frame, and leaves behind the zones that the next input is tested against.
+namespace marque.app
+
+// Factory green: the "eye-rest" paint used on machine tools and shop walls.
+const C_PANEL: u32 = 0xDFE8DFFF
+const C_RAISED: u32 = 0xEFF4EDFF
+const C_RULE: u32 = 0xB6C7BAFF
+const C_GROOVE: u32 = 0x7F978AFF
+const C_INK: u32 = 0x14251FFF
+const C_SOFT: u32 = 0x45594FFF
+const C_DEEP: u32 = 0x15382DFF
+const C_LIT: u32 = 0x1F4D3EFF
+const C_UP: u32 = 0x17603BFF
+const C_DOWN: u32 = 0xA12A1FFF
+const C_AMBER: u32 = 0xDDA21EFF
+const C_WHITE: u32 = 0xFFFFFFFF
+const C_PALE: u32 = 0xF3F8F1FF
+
+const BAR_H: f32 = 64.0
+const GAP: f32 = 16.0
+const PAD: f32 = 22.0
+const BODY: f32 = 15.0
+const BODY_H: f32 = 21.75
+const SMALL: f32 = 14.0
+const SMALL_H: f32 = 20.3
+
+/// What a zone does when it is pressed.
+enum Act {
+    Do { deed: marque.Deed }
+    Slide { deed: marque.Deed, lo: i64, hi: i64, step: i64, at: i64 }
+    /// Opens a list of choices, which are pages' `ChooseOne` items from `from` to `to`.
+    List { op: u32, a: Option<i32>, from: u64, to: u64 }
+    /// A choice in the open list.
+    Take { op: u32, a: Option<i32>, value: i32 }
+    Type
+    Start
+    Continue
+    Run
+}
+
+/// What a screen reader should call a zone.
+@derive(Copy, Eq)
+pub enum Role { Button, Radio, Check, Slider, List, Option, Field, Tab }
+
+/// Which part of the window a zone belongs to.
+const IN_BAR: u64 = 1
+const IN_DOCK: u64 = 2
+const IN_PICTURE: u64 = 3
+const IN_PANEL: u64 = 4
+const IN_LIST: u64 = 5
+
+pub struct Zone {
+    pub id: u64
+    pub area: Area
+    /// The part of the window it can be seen through.
+    pub seen: Area
+    act: Act
+    pub on: bool
+    pub role: Role
+    pub label: str
+    pub value: str
+    pub picked: bool
+    place: u64
+}
+
+/// Something only the window's loop can do.
+@derive(Copy, Eq)
+pub enum Ask { Nothing, Start, Continue, Fullscreen, Quit }
+
+pub struct Desk {
+    pub zones: Vec<Zone>
+    pub focus: u64 = 0
+    /// Whether the player is using keys or a pad, and so needs to see where they are.
+    pub ring: bool = false
+    held: u64 = 0
+    px: f32 = -1.0
+    py: f32 = -1.0
+    dragging: bool = false
+    /// How far down the panel is scrolled, and where it is going.
+    scroll: f32 = 0.0
+    aim: f32 = 0.0
+    tall: f32 = 0.0
+    panel: Area = Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub stage: Area = Area { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }
+    /// The open list's zone.
+    list: u64 = 0
+    pub running: bool = false
+    caret: u64 = 0
+    pub ask: Ask = .Nothing
+    /// Which headlines are up, and for how long.
+    turn: u32 = 0
+    since: f32 = 0.0
+    blink: f32 = 0.0
+    // While laying out:
+    measuring: bool = false
+    y: f32 = 0.0
+    seen: Area = Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    place: u64 = 0
+    after: After = .Other
+}
+
+/// What was laid out last, which decides the space before the next thing.
+@derive(Copy, Eq)
+enum After { Other, Heading, Paragraph }
+
+pub fn Desk.new() -> Desk { Desk { zones: [] } }
+
+fn holds(a: Area, x: f32, y: f32) -> bool { x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h }
+
+fn id_of(place: u64, op: u32, a: i32, b: i32) -> u64 {
+    ((place * 64 + op.to_u64()) * 65536 + (a & 65535).to_u64()) * 65536 + (b & 65535).to_u64()
+}
+
+/// Ids for controls that have no deed of their own.
+const ID_RUN: u64 = 1
+const ID_NAME: u64 = 2
+const ID_START: u64 = 3
+const ID_CONTINUE: u64 = 4
+
+// ---- Input --------------------------------------------------------------------------------------
+
+fn Desk.find(d: Desk, id: u64) -> Option<u64> {
+    if id == 0 { return .None }
+    for i in 0..d.zones.len() { if d.zones[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The zone under the pointer. Later zones lie over earlier ones.
+fn Desk.under(d: Desk) -> Option<u64> {
+    for k in 0..d.zones.len() {
+        let i = d.zones.len() - 1 - k
+        if holds(d.zones[i].area, d.px, d.py) && holds(d.zones[i].seen, d.px, d.py) { return .Some(i) }
+    }
+    .None
+}
+
+fn Desk.perform(mut d: Desk, mut g: marque.Game, deed: marque.Deed) {
+    let screen = g.screen
+    let phase = g.phase
+    let stop = marque.act(mut g, deed.op, deed.a, deed.b)
+    if stop != 0 { d.running = false }
+    if g.screen != screen || g.phase != phase {
+        d.scroll = 0.0
+        d.aim = 0.0
+        d.focus = 0
+        d.list = 0
+    }
+}
+
+/// Presses the zone at `i`.
+fn Desk.press(mut d: Desk, mut g: marque.Game, i: u64) {
+    if !d.zones[i].on { return }
+    let id = d.zones[i].id
+    match d.zones[i].act {
+        .Do { deed } => d.perform(mut g, deed)
+        .List {..} => d.list = if d.list == id { 0 } else { id }
+        .Take { op, a, value } => {
+            let deed = if a is .Some(first) { marque.Deed { op: op, a: first, b: value } } else { marque.Deed { op: op, a: value } }
+            d.focus = d.list
+            d.list = 0
+            d.perform(mut g, deed)
+        }
+        .Type => d.caret = marque.firm_length(g)
+        .Start => d.ask = .Start
+        .Continue => d.ask = .Continue
+        .Run => d.running = !d.running
+        .Slide {..} => {}
+    }
+}
+
+fn Desk.slide_to(mut d: Desk, mut g: marque.Game, i: u64, v: i64) {
+    if d.zones[i].act is .Slide { deed, lo, hi, step: _, at } {
+        let to = std.num.clamp(v, lo, hi)
+        if to != at { d.perform(mut g, marque.Deed { op: deed.op, a: deed.a, b: to.to_i32() }) }
+    }
+}
+
+const KNOB: f32 = 22.0
+
+fn Desk.slide_at(mut d: Desk, mut g: marque.Game, i: u64) {
+    if d.zones[i].act is .Slide { deed: _, lo, hi, step, at: _ } {
+        let a = d.zones[i].area
+        let t = std.f32.clamp((d.px - a.x - KNOB / 2.0) / (a.w - KNOB), 0.0, 1.0)
+        let notches = (t * ((hi - lo) / step).to_f32() + 0.5).to_i64()
+        d.slide_to(mut g, i, lo + notches * step)
+    }
+}
+
+/// Moves to the next zone that can be used, or the one before.
+fn Desk.step(mut d: Desk, back: bool) {
+    d.ring = true
+    let n = d.zones.len()
+    if n == 0 { return }
+    let at: u64 = 0
+    if d.find(d.focus) is .Some(i) { at = i } else {
+        // From nowhere, start with what the page itself offers.
+        at = if back { 0 } else { n - 1 }
+        for i in 0..n { if !back && d.zones[i].place == IN_PANEL { at = (i + n - 1) % n; break } }
+    }
+    for _ in 0..n {
+        at = (at + (if back { n - 1 } else { 1 })) % n
+        let z = d.zones[at]
+        if z.on && (d.list == 0 || z.place == IN_LIST) {
+            d.focus = z.id
+            d.reveal(z.area, z.place)
+            return
+        }
+    }
+}
+
+/// Scrolls until a zone in the panel is in view.
+fn Desk.reveal(mut d: Desk, a: Area, place: u64) {
+    if place != IN_PANEL { return }
+    let room = 24.0
+    if a.y < d.panel.y + room { d.aim = std.f32.max(d.scroll - (d.panel.y + room - a.y), 0.0) }
+    let end = d.panel.y + d.panel.h - room
+    if a.y + a.h > end { d.aim = d.scroll + a.y + a.h - end }
+}
+
+/// Moves a slider one notch, or picks the neighbour of the zone in focus.
+fn Desk.nudge(mut d: Desk, mut g: marque.Game, by: i64) -> bool {
+    let .Some(i) = d.find(d.focus) else { return false }
+    if d.zones[i].act is .Slide { deed: _, lo: _, hi: _, step, at } {
+        d.slide_to(mut g, i, at + by * step)
+        return true
+    }
+    let role = d.zones[i].role
+    if role != .Radio && role != .Tab && role != .Check && role != .Option { return false }
+    let next = i.to_i64() + by
+    while next >= 0 && next < d.zones.len().to_i64() && d.zones[next.to_u64()].role == role {
+        let n = next.to_u64()
+        if d.zones[n].on {
+            d.focus = d.zones[n].id
+            d.reveal(d.zones[n].area, d.zones[n].place)
+            // Moving through a set chooses as it goes, except where several can be chosen.
+            if role == .Radio {
+                let keep = d.focus
+                d.press(mut g, n)
+                d.focus = keep
+            }
+            return true
+        }
+        next += by
+    }
+    true
+}
+
+const K_RETURN: u32 = 13
+const K_ESCAPE: u32 = 27
+const K_BACKSPACE: u32 = 8
+const K_TAB: u32 = 9
+const K_SPACE: u32 = 32
+const K_DELETE: u32 = 127
+const K_RIGHT: u32 = 0x4000004F
+const K_LEFT: u32 = 0x40000050
+const K_DOWN: u32 = 0x40000051
+const K_UP: u32 = 0x40000052
+const K_PAGE_UP: u32 = 0x4000004B
+const K_PAGE_DOWN: u32 = 0x4000004E
+const K_HOME: u32 = 0x4000004A
+const K_END: u32 = 0x4000004D
+const K_F11: u32 = 0x40000044
+
+const M_SHIFT: u32 = 1
+const M_CTRL: u32 = 2
+const M_COMMAND: u32 = 8
+
+/// Whether the player is typing the company's name.
+pub fn Desk.typing(d: Desk) -> bool { d.focus == ID_NAME && d.find(ID_NAME).is_some() }
+
+fn Desk.end_month(mut d: Desk, mut g: marque.Game) { if g.phase == 1 { d.perform(mut g, marque.Deed { op: marque.OP_END }) } }
+
+fn Desk.go(mut d: Desk, mut g: marque.Game, screen: i32) { if g.phase == 1 { d.perform(mut g, marque.Deed { op: marque.OP_SCREEN, a: screen }) } }
+
+pub fn Desk.key(mut d: Desk, mut g: marque.Game, key: u32, mods: u32, again: bool) {
+    let command = (mods & (M_COMMAND | M_CTRL)) != 0
+    if key == K_F11 || (command && key == 'f') {
+        if !again { d.ask = .Fullscreen }
+        return
+    }
+    if command && key == 'q' { d.ask = .Quit; return }
+    if key == K_TAB { d.step((mods & M_SHIFT) != 0); return }
+    if key == K_ESCAPE {
+        if d.list != 0 {
+            d.focus = d.list
+            d.list = 0
+        } else { d.focus = 0 }
+        d.running = false
+        return
+    }
+    if d.typing() {
+        let name = marque.firm_typed(g)
+        let n = name.len()
+        d.caret = std.num.min(d.caret, n)
+        d.blink = 0.0
+        match key {
+            K_LEFT => if d.caret > 0 { d.caret -= 1 }
+            K_RIGHT => if d.caret < n { d.caret += 1 }
+            K_HOME => d.caret = 0
+            K_END => d.caret = n
+            K_BACKSPACE => if d.caret > 0 {
+                let from = if command { 0 } else { d.caret - 1 }
+                marque.set_name(mut g, "${name[..from]}${name[d.caret..]}")
+                d.caret = from
+            }
+            K_DELETE => if d.caret < n { marque.set_name(mut g, "${name[..d.caret]}${name[d.caret + 1..]}") }
+            K_RETURN => d.step(false)
+            _ => {}
+        }
+        return
+    }
+    if command { return }
+    match key {
+        K_RETURN => if d.find(d.focus) is .Some(i) { if !again { d.press(mut g, i) } }
+        K_SPACE => if !again {
+            if d.ring && d.find(d.focus) is .Some(i) { d.press(mut g, i) } else { d.end_month(mut g) }
+        }
+        K_LEFT => { d.ring = true; let _ = d.nudge(mut g, -1) }
+        K_RIGHT => { d.ring = true; let _ = d.nudge(mut g, 1) }
+        K_UP => if d.focus == 0 { d.aim -= 60.0 } else { d.step(true) }
+        K_DOWN => if d.focus == 0 { d.aim += 60.0 } else { d.step(false) }
+        K_PAGE_UP => d.aim -= d.panel.h * 0.85
+        K_PAGE_DOWN => d.aim += d.panel.h * 0.85
+        K_HOME => d.aim = 0.0
+        K_END => d.aim = d.tall
+        _ => if key >= '1' && key <= '7' { d.go(mut g, (key - '1').to_i32()) }
+    }
+}
+
+pub fn Desk.typed(mut d: Desk, mut g: marque.Game, text: str) {
+    if !d.typing() { return }
+    let name = marque.firm_typed(g)
+    let at = std.num.min(d.caret, name.len())
+    marque.set_name(mut g, "${name[..at]}$text${name[at..]}")
+    d.caret = std.num.min(at + (marque.firm_length(g) - std.num.min(name.len(), marque.firm_length(g))), marque.firm_length(g))
+    d.blink = 0.0
+}
+
+/// Buttons of a pad: the face buttons, the shoulders, start and the four directions.
+pub fn Desk.pad(mut d: Desk, mut g: marque.Game, button: u32) {
+    d.ring = true
+    match button {
+        0 => if d.find(d.focus) is .Some(i) { d.press(mut g, i) } else { d.step(false) }
+        1 => d.key(mut g, K_ESCAPE, 0, false)
+        6 => if g.phase == 1 { d.end_month(mut g) }
+        9 => d.go(mut g, (g.screen.to_i32() + 6) % 7)
+        10 => d.go(mut g, (g.screen.to_i32() + 1) % 7)
+        11 => d.step(true)
+        12 => d.step(false)
+        13 => { let _ = d.nudge(mut g, -1) }
+        14 => { let _ = d.nudge(mut g, 1) }
+        _ => {}
+    }
+}
+
+pub fn Desk.pointer(mut d: Desk, mut g: marque.Game, mut p: Picture, e: Event) {
+    d.px = e.x
+    d.py = e.y
+    match e.kind {
+        EV_MOVED => {
+            if d.dragging { p.drag(e.dx, e.dy) }
+            if d.find(d.held) is .Some(i) { d.slide_at(mut g, i) }
+        }
+        EV_PRESSED => if e.button == 1 {
+            d.ring = false
+            if d.under() is .Some(i) {
+                let id = d.zones[i].id
+                if d.list != 0 && d.zones[i].place != IN_LIST && id != d.list { d.list = 0 }
+                d.held = id
+                d.focus = if d.zones[i].on { id } else { 0 }
+                d.slide_at(mut g, i)
+            } else {
+                d.list = 0
+                d.focus = 0
+                d.dragging = !holds(d.panel, e.x, e.y) && holds(d.stage, e.x, e.y)
+            }
+        }
+        EV_RELEASED => if e.button == 1 {
+            // A press counts only if it ends where it began.
+            if d.held != 0 && d.under() is .Some(i) { if d.zones[i].id == d.held { d.press(mut g, i) } }
+            d.held = 0
+            d.dragging = false
+        }
+        EV_WHEELED => if holds(d.panel, e.x, e.y) { d.aim -= e.dy * 42.0 } else { p.closer(0.0 - e.dy * 0.05) }
+        _ => {}
+    }
+}
+
+pub fn Desk.let_go(mut d: Desk) {
+    d.held = 0
+    d.dragging = false
+}
+
+/// 0 for an arrow, 1 a hand, 2 a text bar, 3 while turning the picture.
+pub fn Desk.cursor(d: Desk) -> u32 {
+    if d.dragging { return 3 }
+    let .Some(i) = d.under() else { return 0 }
+    if !d.zones[i].on { return 0 }
+    if d.zones[i].role == .Field { 2 } else { 1 }
+}
+
+// ---- Drawing pieces -----------------------------------------------------------------------------
+
+fn Desk.zone(mut d: Desk, id: u64, area: Area, move act: Act, on: bool, role: Role, move label: str, move value: str = "", picked: bool = false) {
+    if d.measuring { return }
+    d.zones.push(Zone { id: id, area: area, seen: d.seen, act: move act, on: on, role: role, label: move label, value: move value, picked: picked, place: d.place })
+}
+
+fn Desk.is_hot(d: Desk, area: Area) -> bool { holds(area, d.px, d.py) && holds(d.seen, d.px, d.py) && !d.dragging }
+
+/// Shows where the keys are. It is drawn outside the control, so nothing is covered.
+fn Desk.ring_round(d: Desk, mut k: Ink, id: u64, a: Area, radius: f32) {
+    if d.measuring || !d.ring || d.focus != id { return }
+    let c = if d.place == IN_PANEL || d.place == IN_LIST { C_DEEP } else { C_AMBER }
+    k.box(Area { x: a.x - 5.0, y: a.y - 5.0, w: a.w + 10.0, h: a.h + 10.0 }, NOTHING, radius + 5.0, c, 3.0)
+}
+
+/// Words that wrap within `w`. `strong` follows the text in bold, and `after` follows that in the
+/// text's own weight. Returns how tall they came out.
+fn Desk.words(
+    d: Desk, mut k: Ink, x: f32, y: f32, w: f32, text: str, weight: u8, size: f32, line: f32, color: u32,
+    spacing: f32 = 0.0, strong: str = "", after: str = "",
+) -> f32 needs { Gpu } {
+    let pen: f32 = 0.0
+    let row: f32 = 0.0
+    d.run(mut k, x, y, w, text, weight, size, line, color, spacing, mut pen, mut row)
+    if strong.len() > 0 { d.run(mut k, x, y, w, strong, BOLD, size, line, color, spacing, mut pen, mut row) }
+    if after.len() > 0 { d.run(mut k, x, y, w, after, weight, size, line, color, spacing, mut pen, mut row) }
+    (row + 1.0) * line
+}
+
+/// Carries on a paragraph from `pen` along line `row`.
+fn Desk.run(
+    d: Desk, mut k: Ink, x: f32, y: f32, w: f32, text: str, weight: u8, size: f32, line: f32, color: u32,
+    spacing: f32, mut pen: f32, mut row: f32,
+) needs { Gpu } {
+    let space = k.font.width(" ", size, weight, spacing)
+    let stand = k.font.baseline(size, line)
+    let at: u64 = 0
+    while at <= text.len() {
+        let end = at
+        while end < text.len() && text.byte(end) != ' ' { end += 1 }
+        let word: view str = text[at..end]
+        if at > 0 && pen > 0.0 { pen += space }
+        if word.len() > 0 {
+            let wide = k.font.width(word, size, weight, spacing)
+            if pen > 0.0 && pen + wide > w + 0.5 {
+                pen = 0.0
+                row += 1.0
+            }
+            if !d.measuring { let _ = k.text(x + pen, y + row * line + stand, word, size, weight, color, spacing) }
+            pen += wide
+        }
+        at = end + 1
+    }
+}
+
+/// One line of text in a row `h` tall, placed from its left (0), middle (0.5) or right (1).
+fn Desk.label(d: Desk, mut k: Ink, x: f32, y: f32, h: f32, text: str, size: f32, weight: u8, color: u32, from: f32 = 0.0) -> f32 needs { Gpu } {
+    let w = k.font.width(text, size, weight)
+    if !d.measuring { let _ = k.text(x - w * from, y + k.font.baseline(size, h), text, size, weight, color) }
+    w
+}
+
+fn Desk.rule(d: Desk, mut k: Ink, x: f32, y: f32, w: f32) { if !d.measuring { k.box(Area { x: x, y: y, w: w, h: 1.0 }, C_RULE) } }
+
+fn Desk.button(mut d: Desk, mut k: Ink, id: u64, a: Area, weight: marque.Weight, label: str, on: bool, move act: Act) needs { Gpu } {
+    if d.measuring { return }
+    let hot = on && d.is_hot(a)
+    let down: f32 = if hot && d.held == id { 1.0 } else { 0.0 }
+    let at = Area { y: a.y + down, ..a }
+    let text = if !on { C_SOFT } else if weight == .Main { C_PALE } else { C_INK }
+    if !on { k.box(at, NOTHING, 8.0, C_GROOVE, 1.0, true) } else {
+        match weight {
+            .Normal => k.box(at, if hot { C_WHITE } else { C_RAISED }, 8.0, C_GROOVE, 1.0)
+            .Main => k.box(at, if hot { C_LIT } else { C_DEEP }, 8.0)
+            .Quiet => {}
+        }
+    }
+    let wide = d.label(mut k, at.x + at.w / 2.0, at.y + 1.0, at.h, label, BODY, SEMIBOLD, text, 0.5)
+    if weight == .Quiet && on { k.box(Area { x: at.x + (at.w - wide) / 2.0, y: at.y + at.h / 2.0 + 9.0, w: wide, h: 1.0 }, if hot { C_INK } else { C_GROOVE }) }
+    d.ring_round(mut k, id, at, 8.0)
+    d.zone(id, a, move act, on, .Button, label.clone())
+}
+
+/// A bar filled to `share` out of a hundred.
+fn Desk.meter(d: Desk, mut k: Ink, a: Area, share: i64, color: u32) {
+    if d.measuring { return }
+    k.box(a, C_RULE, 3.0)
+    let w = a.w * std.num.clamp(share, 0, 100).to_f32() / 100.0
+    if w >= 1.0 { k.box(Area { w: w, ..a }, color, 3.0) }
+}
+
+fn tick(mut k: Ink, x: f32, y: f32, size: f32, width: f32, color: u32) {
+    k.line(x - size * 0.42, y, x - size * 0.1, y + size * 0.34, width, color)
+    k.line(x - size * 0.1, y + size * 0.34, x + size * 0.45, y - size * 0.36, width, color)
+}
+
+// ---- Pages --------------------------------------------------------------------------------------
+
+/// What a button in a row says and does.
+struct Part { id: u64, weight: marque.Weight, label: str, on: bool, act: Act }
+
+fn part_of(place: u64, item: marque.Item) -> Option<Part> {
+    match item {
+        .Button { weight, label, deed, on } => .Some(Part { id: id_of(place, deed.op, deed.a, deed.b), weight: weight, label: label.clone(), on: on, act: .Do { deed: deed } })
+        .Start => .Some(Part { id: ID_START, weight: .Main, label: "Open for business", on: true, act: .Start })
+        .Continue => .Some(Part { id: ID_CONTINUE, weight: .Normal, label: "Continue saved game", on: true, act: .Continue })
+        _ => .None
+    }
+}
+
+/// Lays out items `from` to `to` in a column at `x`, `w` wide, starting at `d.y`.
+fn Desk.items(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, to: u64, x: f32, w: f32, titled: bool) needs { Gpu } {
+    let i = from
+    let field = false
+    let ratings = false
+    let total = false
+    while i < to {
+        let was = d.after
+        d.after = .Other
+        match page.items[i] {
+            .Open { group } => {
+                match group {
+                    .Facts => d.y += 4.0
+                    .Field => {
+                        if field { d.rule(mut k, x, d.y + 16.0, w); d.y += 17.0 }
+                        field = true
+                        d.y += 4.0
+                    }
+                    .Ratings => ratings = true
+                    .BooksTotal => total = true
+                    .Models => {
+                        for (name, at) in [("Model", 0.0f32), ("Sold", 0.62), ("Wanted", 0.82), ("Stock", 1.0)] {
+                            let _ = d.label(mut k, x + w * at, d.y + 4.0, 19.0, name, 13.0, REGULAR, C_SOFT, if at == 0.0 { 0.0 } else { 1.0 })
+                        }
+                        d.y += 28.0
+                        d.rule(mut k, x, d.y, w)
+                        d.y += 1.0
+                    }
+                    .Row => {
+                        i = d.row(mut k, page, i + 1, x, w, titled)
+                        continue
+                    }
+                    .Count => {
+                        i = d.count(mut k, page, i + 1, x, w)
+                        continue
+                    }
+                    _ => {}
+                }
+            }
+            .Close { group } => {
+                if group == .Ratings { ratings = false }
+                if group == .BooksTotal { total = false }
+            }
+            .Heading { text } => {
+                if titled {
+                    d.y += 6.0
+                    d.y += d.words(mut k, x - 3.0, d.y, w, text, BLACK, 68.0, 65.0, C_INK, -0.04) + 10.0
+                } else { d.y += d.words(mut k, x, d.y, w, text, EXTRABOLD, 27.0, 30.0, C_INK, -0.02) + 12.0 }
+                d.after = .Heading
+            }
+            .Subheading { text } => {
+                if was != .Heading { d.y += if field { 14.0 } else { 24.0 } }
+                d.y += d.words(mut k, x, d.y, w, text, BOLD, 17.0, 21.25, C_INK) + 6.0
+            }
+            .Say { voice, before, strong, after } => {
+                let note = voice == .Note
+                if note || was == .Paragraph { d.y += 6.0 }
+                if voice == .Verdict { d.y += 14.0 }
+                d.y += match voice {
+                    .Verdict => d.words(mut k, x, d.y, w, before, BOLD, 19.0, 23.75, C_INK) + 10.0
+                    .Note => d.words(mut k, x, d.y, w, before, REGULAR, SMALL, SMALL_H, C_SOFT)
+                    _ => d.words(mut k, x, d.y, w, before, REGULAR, BODY, BODY_H, C_INK, 0.0, strong, after)
+                }
+                if voice == .Sum { d.y += 8.0 }
+                d.after = .Paragraph
+            }
+            .Alert { text, label, deed } => {
+                d.y += 12.0
+                d.y += d.words(mut k, x, d.y, w, text, SEMIBOLD, BODY, BODY_H, C_DOWN)
+                let id = id_of(IN_PANEL, deed.op, deed.a, deed.b)
+                let a = Area { x: x, y: d.y, w: k.font.width(label, BODY, SEMIBOLD), h: 26.0 }
+                let _ = d.label(mut k, x, d.y, 26.0, label, BODY, SEMIBOLD, C_DOWN)
+                if !d.measuring { k.box(Area { x: x, y: d.y + 22.0, w: a.w, h: 1.0 }, C_DOWN) }
+                d.ring_round(mut k, id, a, 4.0)
+                d.zone(id, a, .Do { deed: deed }, true, .Button, label.clone())
+                d.y += 26.0
+            }
+            .Fact { name, value } => {
+                let wide = k.font.width(value, BODY, BOLD)
+                let tall = d.words(mut k, x, d.y + 5.0, w - wide - 16.0, name, REGULAR, BODY, BODY_H, C_INK)
+                let _ = d.label(mut k, x + w, d.y + 5.0, BODY_H, value, BODY, BOLD, C_INK, 1.0)
+                d.y += tall + 8.0
+                d.rule(mut k, x, d.y, w)
+                d.y += 1.0
+            }
+            .Slider { label, value, deed, lo, hi, step, at } => {
+                d.y += 12.0
+                let _ = d.label(mut k, x, d.y, BODY_H, label, BODY, REGULAR, C_INK)
+                let _ = d.label(mut k, x + w, d.y, BODY_H, value, BODY, BOLD, C_INK, 1.0)
+                d.y += BODY_H
+                let id = id_of(IN_PANEL, deed.op, deed.a, -1)
+                let a = Area { x: x, y: d.y, w: w, h: 30.0 }
+                let on = hi > lo
+                if !d.measuring {
+                    let t = if on { (at - lo).to_f32() / (hi - lo).to_f32() } else { 0.0 }
+                    let knob = x + t * (w - KNOB)
+                    k.box(Area { x: x, y: d.y + 11.0, w: w, h: 8.0 }, if on { C_GROOVE } else { C_RULE }, 4.0)
+                    if on { k.box(Area { x: x, y: d.y + 11.0, w: knob - x + KNOB / 2.0, h: 8.0 }, C_DEEP, 4.0) }
+                    let hot = on && (d.held == id || d.is_hot(a))
+                    k.box(Area { x: knob, y: d.y + 4.0, w: KNOB, h: KNOB }, if hot { C_PALE } else { C_WHITE }, 11.0, if on { C_DEEP } else { C_GROOVE }, 3.0)
+                }
+                d.ring_round(mut k, id, a, 6.0)
+                d.zone(id, a, .Slide { deed: deed, lo: lo, hi: hi, step: step, at: at }, on, .Slider, label.clone(), value.clone())
+                d.y += 30.0
+            }
+            .Pick { legend, name: _, cars: _ } => {
+                i = d.pick(mut k, page, i + 1, legend, x, w)
+                continue
+            }
+            .Choose { label, op, a, narrow } => {
+                i = d.choose(mut k, page, i + 1, label, op, a, narrow, x, w)
+                continue
+            }
+            .Paint { legend, names, finish, many } => {
+                d.y += 14.0
+                d.y += d.words(mut k, x, d.y, w, "$legend ", REGULAR, BODY, BODY_H, C_INK, 0.0, names) + 5.0
+                i = d.swatches(mut k, page, i + 1, x, w, finish, many)
+                continue
+            }
+            .Step { text, done, deed } => {
+                let id = id_of(IN_PANEL, deed.op, deed.a, i.to_i32())
+                let a = Area { x: x, y: d.y, w: w, h: 40.0 }
+                if !d.measuring {
+                    if d.is_hot(a) { k.box(a, C_RAISED) }
+                    k.box(Area { x: x + 2.0, y: d.y + 10.0, w: 18.0, h: 18.0 }, if done { C_DEEP } else { NOTHING }, 9.0, if done { C_DEEP } else { C_GROOVE }, 2.0)
+                    if done { tick(mut k, x + 11.0, d.y + 19.0, 10.0, 2.0, C_RAISED) }
+                }
+                let _ = d.label(mut k, x + 32.0, d.y, 39.0, text, BODY, if done { REGULAR } else { SEMIBOLD }, if done { C_SOFT } else { C_INK })
+                d.y += 40.0
+                d.rule(mut k, x, d.y, w)
+                d.ring_round(mut k, id, a, 0.0)
+                d.zone(id, a, .Do { deed: deed }, true, .Button, text.clone(), if done { "done" } else { "" })
+                d.y += 1.0
+            }
+            .Story { text } => {
+                d.y += d.words(mut k, x, d.y + 9.0, w, text, SEMIBOLD, BODY, BODY_H, C_INK) + 16.0
+                d.rule(mut k, x, d.y, w)
+                d.y += 1.0
+            }
+            .Line { name, value } => {
+                let color = if marque.is_loss(value) { C_DOWN } else { C_UP }
+                let size: f32 = if total { 18.0 } else { BODY }
+                let _ = d.label(mut k, x, d.y + 6.0, BODY_H, name, size, if total { EXTRABOLD } else { REGULAR }, C_INK)
+                let _ = d.label(mut k, x + w, d.y + 6.0, BODY_H, marque.money(value), size, if total { EXTRABOLD } else { SEMIBOLD }, color, 1.0)
+                d.y += BODY_H + 10.0
+                if !total {
+                    d.rule(mut k, x, d.y, w)
+                    d.y += 1.0
+                }
+            }
+            .Trend { months, top } => {
+                d.y += 20.0
+                let _ = d.label(mut k, x, d.y, SMALL_H, "Profit, last two years", SMALL, REGULAR, C_SOFT)
+                d.y += SMALL_H + 4.0
+                if !d.measuring {
+                    let each = w / 24.0
+                    for m in 0..months.len() {
+                        let tall = (std.f64.abs(months[m]) / top * 34.0).to_f32()
+                        if tall < 0.5 { continue }
+                        let up = months[m] > 0.0
+                        k.box(Area { x: x + m.to_f32() * each + each * 0.1, y: d.y + (if up { 36.0 - tall } else { 36.0 }), w: each * 0.8, h: tall }, if up { C_DEEP } else { C_DOWN })
+                    }
+                    k.box(Area { x: x, y: d.y + 36.0, w: w, h: 1.0 }, C_GROOVE)
+                }
+                d.y += 72.0
+            }
+            .Standing { name, sold, share, mine } => {
+                let weight = if mine { BOLD } else { REGULAR }
+                let _ = d.label(mut k, x, d.y + 6.0, BODY_H, name, BODY, weight, C_INK)
+                let _ = d.label(mut k, x + w * 0.62, d.y + 6.0, BODY_H, marque.whole(sold), BODY, if mine { BOLD } else { SEMIBOLD }, C_INK, 1.0)
+                d.meter(mut k, Area { x: x + w * 0.62 + 14.0, y: d.y + 11.0, w: w * 0.38 - 14.0, h: 10.0 }, share, C_DEEP)
+                d.y += BODY_H + 10.0
+                d.rule(mut k, x, d.y, w)
+                d.y += 1.0
+            }
+            .Gone { name, when } => {
+                let _ = d.label(mut k, x, d.y + 6.0, BODY_H, name, BODY, REGULAR, C_SOFT)
+                let _ = d.label(mut k, x + w, d.y + 6.0, BODY_H, "Bankrupt, $when", BODY, SEMIBOLD, C_SOFT, 1.0)
+                d.y += BODY_H + 10.0
+                d.rule(mut k, x, d.y, w)
+                d.y += 1.0
+            }
+            .ModelRow { name, about, sold, wanted, stock, prototype } => {
+                let _ = d.label(mut k, x, d.y + 6.0, BODY_H, name, BODY, REGULAR, C_INK)
+                let _ = d.label(mut k, x, d.y + 6.0 + BODY_H, 19.0, about, 13.0, REGULAR, C_SOFT)
+                let middle = d.y + 6.0 + 9.5
+                if prototype { let _ = d.label(mut k, x + w, middle, BODY_H, "Prototype", BODY, SEMIBOLD, C_INK, 1.0) } else {
+                    for (n, at) in [(sold, 0.62f32), (wanted, 0.82), (stock, 1.0)] { let _ = d.label(mut k, x + w * at, middle, BODY_H, marque.whole(n), BODY, SEMIBOLD, C_INK, 1.0) }
+                }
+                d.y += BODY_H + 29.0
+                d.rule(mut k, x, d.y, w)
+                d.y += 1.0
+            }
+            .Mark { name, id: _, value } => {
+                let left = if ratings { x + 114.0 } else { x + w - 138.0 }
+                let wide = if ratings { w - 152.0 } else { 100.0 }
+                let _ = d.label(mut k, x, d.y + 4.0, BODY_H, name, BODY, REGULAR, C_INK)
+                d.meter(mut k, Area { x: left, y: d.y + 10.0, w: wide, h: 10.0 }, value, C_DEEP)
+                if ratings && !d.measuring { k.box(Area { x: left + wide / 2.0, y: d.y + 5.0, w: 2.0, h: 20.0 }, C_AMBER) }
+                let _ = d.label(mut k, x + w, d.y + 4.0, BODY_H, "$value", BODY, BOLD, C_INK, 1.0)
+                d.y += BODY_H + 8.0
+            }
+            .Progress { value } => {
+                d.meter(mut k, Area { x: x, y: d.y + 6.0, w: w, h: 8.0 }, value, C_AMBER)
+                d.y += 16.0
+            }
+            .Name { text } => {
+                d.y += 20.0
+                let _ = d.label(mut k, x, d.y, BODY_H, "Company name", BODY, REGULAR, C_INK)
+                d.y += BODY_H + 5.0
+                let a = Area { x: x, y: d.y, w: w, h: 46.0 }
+                if !d.measuring {
+                    k.box(a, C_WHITE, 8.0, if d.focus == ID_NAME { C_DEEP } else { C_GROOVE }, if d.focus == ID_NAME { 2.0 } else { 1.0 })
+                    let _ = d.label(mut k, x + 12.0, d.y + 1.0, 46.0, if text == "" { "Marque Motors" } else { text }, 17.0, SEMIBOLD, if text == "" { 0x5F7469FF } else { C_INK })
+                    if d.typing() && std.f32.fract(d.blink) < 0.55 {
+                        let at = x + 12.0 + k.font.width(text[..std.num.min(d.caret, text.len())], 17.0, SEMIBOLD)
+                        k.box(Area { x: at, y: d.y + 12.0, w: 2.0, h: 22.0 }, C_DOWN)
+                    }
+                }
+                d.ring_round(mut k, ID_NAME, a, 8.0)
+                d.zone(ID_NAME, a, .Type, true, .Field, "Company name", text.clone())
+                d.y += 46.0
+            }
+            _ => {}
+        }
+        i += 1
+    }
+}
+
+/// Buttons side by side, going on to a new line when they run out of room.
+fn Desk.row(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, x: f32, w: f32, titled: bool) -> u64 needs { Gpu } {
+    let tall: f32 = if titled { 48.0 } else { 40.0 }
+    let i = from
+    let pen: f32 = 0.0
+    let any = false
+    d.y += 16.0
+    while !(page.items[i] is .Close {..}) {
+        if part_of(IN_PANEL, page.items[i]) is .Some(part) {
+            let wide = std.f32.min(k.font.width(part.label, BODY, SEMIBOLD) + (if titled { 44.0 } else { 30.0 }), w)
+            if pen > 0.0 && pen + wide > w {
+                pen = 0.0
+                d.y += tall + 8.0
+            }
+            d.button(mut k, part.id, Area { x: x + pen, y: d.y, w: wide, h: tall }, part.weight, part.label, part.on, part.act.clone())
+            pen += wide + 8.0
+            any = true
+        }
+        i += 1
+    }
+    if any { d.y += tall } else { d.y -= 16.0 }
+    i + 1
+}
+
+/// A number between the button that lowers it and the one that raises it.
+fn Desk.count(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, x: f32, w: f32) -> u64 needs { Gpu } {
+    let i = from
+    let left: f32 = 0.0
+    let right: f32 = 0.0
+    while !(page.items[i] is .Close {..}) {
+        if part_of(IN_PANEL, page.items[i]) is .Some(part) {
+            let wide = k.font.width(part.label, BODY, SEMIBOLD) + 30.0
+            let first = i == from
+            if first { left = wide } else { right = wide }
+            d.button(mut k, part.id, Area { x: if first { x } else { x + w - wide }, y: d.y, w: wide, h: 40.0 }, part.weight, part.label, part.on, part.act.clone())
+        }
+        i += 1
+    }
+    for n in from..i {
+        if page.items[n] is .Number { text } { let _ = d.label(mut k, x + (left + w - right) / 2.0, d.y + 2.0, 40.0, text, 24.0, EXTRABOLD, C_INK, 0.5) }
+    }
+    d.y += 40.0
+    i + 1
+}
+
+/// Choices side by side on one strip, each at least as wide as its words.
+fn Desk.pick(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, legend: str, x: f32, w: f32) -> u64 needs { Gpu } {
+    d.y += 14.0
+    let _ = d.label(mut k, x, d.y, BODY_H, legend, BODY, REGULAR, C_INK)
+    d.y += BODY_H + 5.0
+    let end = from
+    while page.items[end] is .PickOne {..} { end += 1 }
+    let room = w - 6.0
+    let need: Vec<f32> = []
+    for i in from..end { if page.items[i] is .PickOne { label, .. } { need.push(k.font.width(label, SMALL, SEMIBOLD) + 16.0) } }
+    // How many lines it takes decides how tall the strip is, and it lies behind them all.
+    let lines: Vec<u64> = [0]
+    let sum: f32 = 0.0
+    for i in 0..need.len() {
+        if sum > 0.0 && sum + 3.0 + need[i] > room {
+            lines.push(i)
+            sum = 0.0
+        }
+        sum += need[i] + (if sum > 0.0 { 3.0 } else { 0.0 })
+    }
+    let tall = lines.len().to_f32() * 35.0 + 3.0
+    if !d.measuring { k.box(Area { x: x, y: d.y, w: w, h: tall }, C_RULE, 10.0) }
+    for n in 0..lines.len() {
+        let a = lines[n]
+        let b = if n + 1 < lines.len() { lines[n + 1] } else { need.len() }
+        if b == a { continue }
+        // Equal shares, except that words needing more than theirs take it from the rest.
+        let left = room - 3.0 * (b - a - 1).to_f32()
+        let sharing = b - a
+        let share = left / sharing.to_f32()
+        for _ in a..b {
+            let over: f32 = 0.0
+            let fits: u64 = 0
+            for i in a..b { if need[i] > share { over += need[i] } else { fits += 1 } }
+            if fits == 0 { break }
+            share = (left - over) / fits.to_f32()
+        }
+        let pen = x + 3.0
+        for i in a..b {
+            let wide = std.f32.max(need[i], share)
+            if page.items[from + i] is .PickOne { label, deed, picked, on } {
+                let id = id_of(IN_PANEL, deed.op, deed.a, deed.b)
+                let at = Area { x: pen, y: d.y + 3.0 + n.to_f32() * 35.0, w: wide, h: 32.0 }
+                if !d.measuring && (picked || (on && d.is_hot(at))) { k.box(at, if picked { C_DEEP } else { 0xCDDACFFF }, 7.0) }
+                let size = d.label(mut k, at.x + wide / 2.0, at.y + 1.0, 32.0, label, SMALL, SEMIBOLD, if picked { C_PALE } else if on { C_INK } else { 0x63786DFF }, 0.5)
+                if !on && !d.measuring { k.box(Area { x: at.x + (wide - size) / 2.0, y: at.y + 16.0, w: size, h: 1.0 }, 0x63786DFF) }
+                d.ring_round(mut k, id, at, 7.0)
+                d.zone(id, at, .Do { deed: deed }, on, .Radio, label.clone(), legend.clone(), picked)
+            }
+            pen += wide + 3.0
+        }
+    }
+    d.y += tall
+    end + 1
+}
+
+/// Whether the window is too small for names on the map.
+fn Desk.tight(d: Desk) -> bool { d.stage.w < 560.0 }
+
+fn Desk.choose(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, label: str, op: u32, a: Option<i32>, narrow: bool, x: f32, w: f32) -> u64 needs { Gpu } {
+    let end = from
+    let shown = ""
+    while page.items[end] is .ChooseOne { label: one, value: _, picked } {
+        if picked { shown = one.clone() }
+        end += 1
+    }
+    if narrow && !d.tight() { return end + 1 }
+    let id = id_of(IN_PANEL, op, a ?? -1, -2)
+    let wide = std.f32.max(w * 0.6, std.f32.min(k.font.width(shown, BODY, SEMIBOLD) + 44.0, w - 100.0))
+    let at = Area { x: x + w - wide, y: d.y, w: wide, h: 40.0 }
+    let _ = d.label(mut k, x, d.y, 40.0, label, BODY, REGULAR, C_INK)
+    if !d.measuring {
+        k.box(at, if d.is_hot(at) || d.list == id { C_WHITE } else { C_RAISED }, 8.0, C_GROOVE, 1.0)
+        let _ = d.label(mut k, at.x + 12.0, d.y + 1.0, 40.0, shown, BODY, SEMIBOLD, C_INK)
+        let cx = at.x + wide - 18.0
+        k.line(cx - 4.5, d.y + 18.0, cx, d.y + 22.5, 2.0, C_INK)
+        k.line(cx, d.y + 22.5, cx + 4.5, d.y + 18.0, 2.0, C_INK)
+    }
+    d.ring_round(mut k, id, at, 8.0)
+    d.zone(id, at, .List { op: op, a: a, from: from, to: end }, end > from + 1 || narrow, .List, label.clone(), move shown)
+    d.y += if narrow { 50.0 } else { 40.0 }
+    end + 1
+}
+
+/// The open list, over everything else.
+fn Desk.open_list(mut d: Desk, mut k: Ink, page: marque.Page, w: f32, h: f32) needs { Gpu } {
+    let .Some(z) = d.find(d.list) else { d.list = 0; return }
+    let box_ = d.zones[z].area
+    if d.zones[z].act is .List { op, a, from, to } {
+        let tall = (to - from).to_f32() * 38.0 + 8.0
+        let below = box_.y + box_.h + 4.0
+        let top = if below + tall > h - 8.0 { std.f32.max(box_.y - 4.0 - tall, 8.0) } else { below }
+        d.place = IN_LIST
+        d.seen = Area { x: 0.0, y: 0.0, w: w, h: h }
+        k.box(Area { x: box_.x, y: top, w: box_.w, h: tall }, C_WHITE, 8.0, C_GROOVE, 1.0)
+        for i in from..to {
+            if page.items[i] is .ChooseOne { label, value, picked } {
+                let id = id_of(IN_LIST, op, a ?? -1, value.to_i32())
+                let at = Area { x: box_.x + 4.0, y: top + 4.0 + (i - from).to_f32() * 38.0, w: box_.w - 8.0, h: 38.0 }
+                if picked || d.is_hot(at) { k.box(at, if picked { C_DEEP } else { C_PANEL }, 6.0) }
+                let _ = d.label(mut k, at.x + 10.0, at.y + 1.0, 38.0, label, BODY, SEMIBOLD, if picked { C_PALE } else { C_INK })
+                d.ring_round(mut k, id, Area { x: at.x + 5.0, y: at.y + 5.0, w: at.w - 10.0, h: at.h - 10.0 }, 3.0)
+                d.zone(id, at, .Take { op: op, a: a, value: value.to_i32() }, true, .Option, label.clone(), "", picked)
+            }
+        }
+    }
+}
+
+fn Desk.swatches(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, x: f32, w: f32, finish: u8, many: bool) -> u64 needs { Gpu } {
+    let wide = std.f32.min((w - 42.0) / 8.0, 42.0)
+    let i = from
+    while page.items[i] is .Swatch { color, deed, picked, on, vogue } {
+        let n = i - from
+        let a = Area { x: x + (n % 8).to_f32() * (wide + 6.0), y: d.y + (n / 8).to_f32() * 43.0, w: wide, h: 34.0 }
+        let id = id_of(IN_PANEL, deed.op, deed.a, deed.b)
+        if !d.measuring {
+            let paint = marque.PAINT_HEX[color] * 256 + 255
+            k.sheen(a, paint, 7.0, 0x14251F59, finish)
+            if !on { k.box(a, C_PANEL - 90, 7.0) }
+            if picked && !many {
+                k.box(Area { x: a.x - 5.0, y: a.y - 5.0, w: a.w + 10.0, h: a.h + 10.0 }, NOTHING, 12.0, C_DEEP, 3.0)
+            }
+            if picked && many {
+                k.box(Area { x: a.x + wide / 2.0 - 10.0, y: a.y + 7.0, w: 20.0, h: 20.0 }, C_DEEP, 10.0)
+                tick(mut k, a.x + wide / 2.0, a.y + 17.0, 11.0, 2.0, C_PALE)
+            }
+            if vogue > 0 { k.box(Area { x: a.x + wide - 7.0, y: a.y - 4.0, w: 11.0, h: 11.0 }, C_AMBER, 5.5, C_DEEP, 2.0) }
+        }
+        d.ring_round(mut k, id, a, 7.0)
+        let style = if vogue > 0 { "in fashion" } else if vogue < 0 { "out of fashion" } else { "" }
+        d.zone(id, a, .Do { deed: deed }, on, if many { .Check } else { .Radio }, marque.PAINTS[color].clone(), style.clone(), picked)
+        i += 1
+    }
+    d.y += ((i - from + 7) / 8).to_f32() * 43.0 - 9.0
+    i + 1
+}
+
+// ---- The window ---------------------------------------------------------------------------------
+
+fn bar(mut d: Desk, mut k: Ink, b: marque.Bar, w: f32) needs { Gpu } {
+    d.place = IN_BAR
+    k.box(Area { x: 0.0, y: 0.0, w: w, h: BAR_H }, C_DEEP)
+    let hex = marque.PAINT_HEX[b.livery] * 256 + 255
+    let on = if marque.dark_on(b.livery) { C_INK } else { C_WHITE }
+    let firm = std.f32.max(190.0, k.font.width(b.firm, 19.0, EXTRABOLD, -0.01) + 42.0)
+    k.box(Area { x: 0.0, y: 0.0, w: firm, h: BAR_H }, hex)
+    let _ = k.text(20.0, 29.0, b.firm, 19.0, EXTRABOLD, on, -0.01)
+    let _ = k.text(20.0, 49.0, b.date, SMALL, SEMIBOLD, on)
+
+    // The buttons go in first, since the figures make do with what is left.
+    let end = w - GAP
+    if b.playing {
+        let short = w < 980.0
+        let month = Area { x: w - GAP - 121.0, y: 10.0, w: 121.0, h: 44.0 }
+        let id = id_of(IN_BAR, marque.OP_END, 0, 0)
+        let hot = d.is_hot(month)
+        let down: f32 = if hot && d.held == id { 1.0 } else { 0.0 }
+        k.box(Area { y: 10.0 + down, ..month }, if hot { 0xF0B939FF } else { C_AMBER }, 8.0)
+        let _ = d.label(mut k, month.x + 60.5, 11.0 + down, 44.0, "End month", BODY, BOLD, 0x1F1A08FF, 0.5)
+        d.ring_round(mut k, id, Area { x: month.x + 2.0, y: 12.0, w: 117.0, h: 40.0 }, 8.0)
+        let run_w: f32 = if short { 48.0 } else { 141.0 }
+        let run = Area { x: month.x - 10.0 - run_w, y: 10.0, w: run_w, h: 44.0 }
+        k.box(run, if d.is_hot(run) { C_LIT } else { NOTHING }, 8.0, 0x56786AFF, 1.0)
+        let cx = run.x + (if short { 24.0 } else { 25.0 })
+        if d.running {
+            k.line(cx - 4.0, 26.0, cx - 4.0, 38.0, 4.0, 0xEAF2EAFF)
+            k.line(cx + 4.0, 26.0, cx + 4.0, 38.0, 4.0, 0xEAF2EAFF)
+        } else {
+            // A triangle, from strokes that shorten towards its point.
+            for i in 0..10u64 {
+                let t = i.to_f32() / 9.0
+                k.line(cx - 4.0 + t * 8.0, 26.5 + t * 5.5, cx - 4.0 + t * 8.0, 37.5 - t * 5.5, 1.6, 0xEAF2EAFF)
+            }
+        }
+        if !short { let _ = d.label(mut k, run.x + 43.0, 11.0, 44.0, if d.running { "Stop" } else { "Run months" }, BODY, SEMIBOLD, 0xEAF2EAFF) }
+        d.ring_round(mut k, ID_RUN, Area { x: run.x + 2.0, y: 12.0, w: run_w - 4.0, h: 40.0 }, 8.0)
+        d.zone(ID_RUN, run, .Run, true, .Button, if d.running { "Stop running months" } else { "Run months" })
+        d.zone(id, month, .Do { deed: marque.Deed { op: marque.OP_END } }, true, .Button, "End month")
+        end = run.x
+    }
+    let x = firm + 28.0
+    let sign = if b.profit >= 0.5 { "+" } else { "" }
+    for (name, value, bad) in [("Cash", marque.money(b.cash), marque.is_loss(b.cash)), ("Last month", "$sign${marque.money(b.profit)}", marque.is_loss(b.profit)), ("World share", marque.percent(b.share), false)] {
+        let wide = std.f32.max(k.font.width(value, 20.0, BOLD), k.font.width(name, 13.0, REGULAR))
+        if x + wide > end - 12.0 { break }
+        let _ = k.text(x, 26.0, name, 13.0, REGULAR, 0xA9C2B3FF)
+        let _ = k.text(x, 49.0, value, 20.0, BOLD, if bad { 0xFFB3A4FF } else { 0xEAF2EAFF })
+        x += wide + 32.0
+    }
+}
+
+fn dock(mut d: Desk, mut k: Ink, screen: u8, room: f32, h: f32, slim: bool) -> f32 needs { Gpu } {
+    d.place = IN_DOCK
+    // Names go when seven of them no longer fit.
+    let each: f32 = if slim { 54.0 } else if room < 7.0 * 98.0 + 30.0 { 76.0 } else { 96.0 }
+    let named = !slim && room >= 7.0 * 78.0 + 20.0
+    let cell: f32 = if named { each } else { 54.0 }
+    let tall: f32 = if named { 58.0 } else { 48.0 }
+    let w = cell * 7.0 + 24.0
+    let x = std.f32.max((room - w) / 2.0, GAP / 2.0)
+    let y = h - GAP - tall - 12.0
+    k.box(Area { x: x, y: y, w: w, h: tall + 12.0 }, C_DEEP, 14.0)
+    for i in 0..7u64 {
+        let a = Area { x: x + 6.0 + i.to_f32() * (cell + 2.0), y: y + 6.0, w: cell, h: tall }
+        let on = screen.to_u64() == i
+        let hot = d.is_hot(a)
+        if on || hot { k.box(a, if on { C_PANEL } else { C_LIT }, 9.0) }
+        let c = if on { C_INK } else if hot { C_WHITE } else { 0xC4D6C9FF }
+        k.icon(i, a.x + cell / 2.0 - 12.0, a.y + (if named { 7.0 } else { 12.0 }), 24.0, 1.7, c)
+        if named { let _ = d.label(mut k, a.x + cell / 2.0, a.y + 33.0, 19.0, marque.DEPT[i], if cell < 90.0 { 11.5 } else { 13.0 }, REGULAR, c, 0.5) }
+        let id = id_of(IN_DOCK, marque.OP_SCREEN, i.to_i32(), 0)
+        d.ring_round(mut k, id, Area { x: a.x + 3.0, y: a.y + 3.0, w: cell - 6.0, h: tall - 6.0 }, 4.0)
+        d.zone(id, a, .Do { deed: marque.Deed { op: marque.OP_SCREEN, a: i.to_i32() } }, true, .Tab, marque.DEPT[i].clone(), "", on)
+    }
+    y
+}
+
+fn pins(mut d: Desk, mut k: Ink, g: marque.Game, p: Picture, w: f32, h: f32) needs { Gpu } {
+    d.place = IN_PICTURE
+    d.seen = d.stage
+    k.cut(d.stage)
+    let map = g.screen == marque.SCREEN_MAP
+    // The chosen territory goes on last, over its neighbours.
+    for pass in 0..2u64 {
+        for i in 0..p.pins() {
+            let chosen = map && g.land.to_u64() == i
+            if chosen != (pass == 1) { continue }
+            let (fx, fy) = p.pin(i)
+            let x = fx * w
+            let y = fy * h
+            if x < d.stage.x + 24.0 || x > d.stage.x + d.stage.w - 24.0 || y < d.stage.y + 20.0 || y > d.stage.y + d.stage.h { continue }
+            let deed = if map { marque.Deed { op: marque.OP_LAND, a: i.to_i32() } } else { marque.Deed { op: marque.OP_SCREEN, a: i.to_i32() + 1 } }
+            let id = id_of(IN_PICTURE, deed.op, deed.a, 0)
+            let name = if map { marque.PLACE[i] } else { marque.PIN[i + 1] }
+            let share = if map && g.lands[i].offices > 0 { marque.percent(g.lands[i].share) } else { "" }
+            if map && d.tight() && !chosen {
+                let a = Area { x: x - 15.0, y: y - 15.0, w: 30.0, h: 30.0 }
+                k.box(Area { x: x - 6.0, y: y - 6.0, w: 12.0, h: 12.0 }, if d.is_hot(a) { C_AMBER } else { C_PANEL }, 6.0, C_DEEP, 2.0)
+                d.ring_round(mut k, id, Area { x: x - 6.0, y: y - 6.0, w: 12.0, h: 12.0 }, 6.0)
+                d.zone(id, a, .Do { deed: deed }, true, .Button, name.clone(), share.clone())
+                continue
+            }
+            let words = k.font.width(name, SMALL, SEMIBOLD)
+            let extra = if share == "" { 0.0 } else { 7.0 + k.font.width(share, SMALL, EXTRABOLD) }
+            let wide = words + extra + 22.0
+            let a = Area { x: x - wide / 2.0, y: y - 31.0, w: wide, h: 31.0 }
+            let fill = if chosen { C_DEEP } else if d.is_hot(a) { C_WHITE } else { C_PANEL }
+            let c = if chosen { C_PALE } else { C_INK }
+            k.box(Area { x: x - 1.0, y: y - 2.0, w: 2.0, h: 16.0 }, C_PANEL)
+            k.box(a, fill, 7.0)
+            let _ = d.label(mut k, a.x + 11.0, a.y + 1.0, 31.0, name, SMALL, SEMIBOLD, c)
+            if share != "" { let _ = d.label(mut k, a.x + 18.0 + words, a.y + 1.0, 31.0, share, SMALL, EXTRABOLD, c) }
+            d.ring_round(mut k, id, a, 7.0)
+            d.zone(id, a, .Do { deed: deed }, true, .Button, name.clone(), share.clone(), chosen)
+        }
+    }
+    k.uncut()
+}
+
+/// The latest headlines, sliding in when a month ends.
+fn wire(mut d: Desk, mut k: Ink, g: marque.Game, room: f32, still: bool) needs { Gpu } {
+    let w = std.f32.min(340.0, room - GAP * 2.0)
+    if w < 160.0 { return }
+    let t = if still { 1.0 } else { std.f32.min(d.since / 0.35, 1.0) }
+    let left = (1.0 - t) * (1.0 - t) * (1.0 - t)
+    let y = BAR_H + GAP - left * 10.0
+    for i in 0..std.num.min(g.news_len.to_u64(), 3) {
+        let text = marque.news_text(g, g.news[i])
+        d.measuring = true
+        let tall = d.words(mut k, 0.0, 0.0, w - 28.0, text, SEMIBOLD, SMALL, SMALL_H, 0)
+        d.measuring = false
+        k.box(Area { x: GAP, y: y, w: w, h: tall + 17.0 }, C_DEEP - (left * 180.0).to_u32(), 9.0)
+        let _ = d.words(mut k, GAP + 14.0, y + 10.0, w - 28.0, text, SEMIBOLD, SMALL, SMALL_H, 0xEAF2EAFF - (left * 180.0).to_u32())
+        y += tall + 23.0
+    }
+}
+
+/// Lays out and draws everything over the picture. The window is `w` by `h` points.
+pub fn Desk.draw(mut d: Desk, mut k: Ink, g: marque.Game, p: Picture, w: f32, h: f32, dt: f32, still: bool) needs { Gpu } {
+    d.zones.clear()
+    d.since += dt
+    d.blink += dt
+    if g.turn != d.turn {
+        d.turn = g.turn
+        d.since = 0.0
+    }
+    let page = marque.page_of(g)
+    let all = Area { x: 0.0, y: 0.0, w: w, h: h }
+    d.seen = all
+    if g.phase > 0 {
+        if g.phase == 1 {
+            pins(mut d, mut k, g, p, w, h)
+            d.seen = all
+            if g.screen != marque.SCREEN_HQ { wire(mut d, mut k, g, d.stage.w, still) }
+            let _ = dock(mut d, mut k, g.screen, d.stage.w, h, h < 640.0)
+        }
+        bar(mut d, mut k, marque.bar_of(g), w)
+    }
+
+    // The deal at the foot of the drawing board stays put while the rest scrolls behind it.
+    let deal = page.items.len()
+    for i in 0..page.items.len() { if page.items[i] is .Open { group } { if group == .Deal { deal = i } } }
+    d.place = IN_PANEL
+    let titled = g.phase == 0
+    let pad: f32 = if titled { 30.0 } else { PAD }
+    let inner = d.panel.w - pad * 2.0
+    d.measuring = true
+    d.y = 0.0
+    d.after = .Other
+    d.items(mut k, page, 0, deal, 0.0, inner, titled)
+    let body = d.y + pad + 20.0
+    let foot: f32 = 0.0
+    if deal < page.items.len() {
+        d.y = 0.0
+        d.deal(mut k, page, deal, 0.0, inner)
+        foot = d.y + 28.0
+    }
+    d.measuring = false
+    d.tall = body + foot
+    let most = if titled { h - 32.0 } else { h - BAR_H - GAP * 2.0 }
+    let tall = std.f32.min(d.tall, most)
+    let top = if titled { (h - tall) / 2.0 } else { BAR_H + GAP }
+    d.panel = Area { y: top, h: tall, ..d.panel }
+    d.aim = std.f32.clamp(d.aim, 0.0, std.f32.max(d.tall - tall, 0.0))
+    d.scroll = if still { d.aim } else { d.scroll + (d.aim - d.scroll) * (1.0 - std.f32.exp(0.0 - dt * 22.0)) }
+    if std.f32.abs(d.aim - d.scroll) < 0.3 { d.scroll = d.aim }
+
+    k.box(d.panel, C_PANEL, if titled { 16.0 } else { 14.0 })
+    d.seen = Area { h: tall - foot, ..d.panel }
+    k.cut(d.seen)
+    d.y = top + pad - d.scroll
+    d.after = .Other
+    d.items(mut k, page, 0, deal, d.panel.x + pad, inner, titled)
+    k.uncut()
+    if d.tall > tall + 1.0 {
+        let run = tall - foot - 16.0
+        let size = std.f32.max(run * (tall - foot) / (d.tall - foot), 30.0)
+        k.box(Area { x: d.panel.x + d.panel.w - 9.0, y: top + 8.0 + (run - size) * d.scroll / (d.tall - tall), w: 5.0, h: size }, C_GROOVE, 2.5)
+    }
+    if foot > 0.0 {
+        let a = Area { x: d.panel.x, y: top + tall - foot, w: d.panel.w, h: foot }
+        d.seen = a
+        k.box(a, C_RAISED, 14.0)
+        k.box(Area { h: 16.0, ..a }, C_RAISED)
+        d.y = a.y + 10.0
+        d.deal(mut k, page, deal, a.x + pad, inner)
+    }
+    if d.list != 0 { d.open_list(mut k, page, w, h) }
+}
+
+/// The facts and the one button at the foot of the drawing board.
+fn Desk.deal(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, x: f32, w: f32) needs { Gpu } {
+    let i = from + 1
+    while i < page.items.len() && !(page.items[i] is .Button {..}) { i += 1 }
+    d.items(mut k, page, from + 1, i, x, w, false)
+    if part_of(IN_PANEL, page.items[i]) is .Some(part) {
+        d.button(mut k, part.id, Area { x: x, y: d.y + 12.0, w: w, h: 46.0 }, part.weight, part.label, part.on, part.act.clone())
+    }
+    d.y += 58.0
+}
+
+/// Decides how the window is shared between the picture and the panel, before either is drawn.
+pub fn Desk.arrange(mut d: Desk, g: marque.Game, w: f32, h: f32) {
+    if g.phase == 0 {
+        let x = std.f32.clamp(w * 0.05, 16.0, 72.0)
+        let wide = std.f32.min(420.0, w - 32.0)
+        d.panel = Area { x: x, w: wide, ..d.panel }
+        d.stage = Area { x: x + wide, y: 0.0, w: std.f32.max(w - x - wide, 80.0), h: h }
+        return
+    }
+    let wide: f32 = if w > 1240.0 { 392.0 } else { 360.0 }
+    d.panel = Area { x: w - GAP - wide, w: wide, ..d.panel }
+    let foot: f32 = if g.phase == 1 { 86.0 } else { 0.0 }
+    d.stage = Area { x: 0.0, y: BAR_H, w: w - GAP - wide, h: std.f32.max(h - BAR_H - foot, 80.0) }
+}
