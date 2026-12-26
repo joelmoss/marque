@@ -16,7 +16,8 @@ tools/desktop.sh         # makes dist/Marque.app, or the folder dist/Marque on L
 ```
 
 You need Blood 0.0.23. The first build downloads SDL3, wgpu-native and AccessKit, and checks them. Linux also needs CMake, Clang and
-the X11 and Wayland development packages that `.github/workflows/desktop.yml` lists. The Windows build has not been tried yet.
+the X11 and Wayland development packages that `.github/workflows/desktop.yml` lists. Windows needs Git Bash, LLVM and the
+Visual Studio Build Tools. CI builds, tests and draws the game there, but nobody has played it on a Windows PC yet.
 
 In a browser:
 
