@@ -13,7 +13,8 @@ static SDL_Gamepad *pad;
 static SDL_AudioStream *speaker;
 static char typed[256];
 
-// A hidden window never takes the screen or the focus, so the game can be checked while you work.
+// The window stays off the screen until mq_win_show. A hidden one never takes the screen or the
+// focus, so the game can be checked while you work.
 uint32_t mq_win_open(const uint8_t *title, size_t n, uint32_t w, uint32_t h, uint32_t least_w, uint32_t least_h, uint32_t hidden) {
     char name[128];
     if (n >= sizeof name) n = sizeof name - 1;
@@ -29,7 +30,7 @@ uint32_t mq_win_open(const uint8_t *title, size_t n, uint32_t w, uint32_t h, uin
         speaker = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
         if (speaker) SDL_ResumeAudioStreamDevice(speaker);
     }
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden ? SDL_WINDOW_HIDDEN : 0);
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
 #ifdef __APPLE__
     flags |= SDL_WINDOW_METAL;
 #endif
@@ -38,6 +39,10 @@ uint32_t mq_win_open(const uint8_t *title, size_t n, uint32_t w, uint32_t h, uin
     SDL_SetWindowMinimumSize(window, (int)least_w, (int)least_h);
     return 1;
 }
+
+// A screen reader has to be attached before the window first shows.
+uint64_t mq_win_handle(void) { return (uint64_t)(uintptr_t)window; }
+void mq_win_show(void) { SDL_ShowWindow(window); SDL_RaiseWindow(window); }
 
 size_t mq_win_fault(uint8_t *out, size_t cap) {
     const char *m = SDL_GetError();
@@ -82,7 +87,7 @@ void mq_win_size(Size *out) {
 
 // `Event` in window.blood, field for field.
 typedef struct { uint32_t kind, key, mods, button; float x, y, dx, dy; } Event;
-enum { NONE, QUIT, SIZED, MOVED, PRESSED, RELEASED, WHEELED, KEYED, TYPED, BLURRED, PADDED, OTHER };
+enum { NONE, QUIT, SIZED, MOVED, PRESSED, RELEASED, WHEELED, KEYED, TYPED, BLURRED, PADDED, FOCUSED, OTHER };
 
 static uint32_t mods_of(SDL_Keymod m) {
     return (m & SDL_KMOD_SHIFT ? 1u : 0) | (m & SDL_KMOD_CTRL ? 2u : 0) | (m & SDL_KMOD_ALT ? 4u : 0) | (m & SDL_KMOD_GUI ? 8u : 0);
@@ -99,6 +104,7 @@ uint32_t mq_win_next(uint32_t wait_ms, Event *out) {
         case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: out->kind = QUIT; break;
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_RESIZED: case SDL_EVENT_WINDOW_EXPOSED: out->kind = SIZED; break;
         case SDL_EVENT_WINDOW_FOCUS_LOST: out->kind = BLURRED; break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED: out->kind = FOCUSED; break;
         case SDL_EVENT_MOUSE_MOTION: out->kind = MOVED; out->x = e.motion.x; out->y = e.motion.y; out->dx = e.motion.xrel; out->dy = e.motion.yrel; break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP:
             out->kind = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? PRESSED : RELEASED;
@@ -122,6 +128,25 @@ size_t mq_win_typed(uint8_t *out, size_t cap) {
     if (n > cap) n = cap;
     if (n) memcpy(out, typed, n);
     return n;
+}
+
+// What is on the clipboard as text, or nothing when it is longer than `cap`.
+size_t mq_win_paste(uint8_t *out, size_t cap) {
+    char *t = SDL_GetClipboardText();
+    size_t n = t ? strlen(t) : 0;
+    if (n > cap) n = 0;
+    if (n) memcpy(out, t, n);
+    SDL_free(t);
+    return n;
+}
+
+// Tells the player something when the game can no longer draw it.
+void mq_win_alert(const uint8_t *text, size_t n) {
+    char m[512];
+    if (n >= sizeof m) n = sizeof m - 1;
+    memcpy(m, text, n);
+    m[n] = 0;
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Marque", m, window);
 }
 
 // Turns typing on with the caret's place, so an input method can put its list beside it.

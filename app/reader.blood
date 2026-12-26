@@ -1,0 +1,124 @@
+/// What a screen reader is told is on the screen, and what it can ask for.
+namespace marque.app
+
+@repr(C) @derive(Copy)
+pub struct Node {
+    pub id: u64
+    pub now: f64 = 0.0
+    pub low: f64 = 0.0
+    pub high: f64 = 0.0
+    pub step: f64 = 0.0
+    pub x0: f32
+    pub y0: f32
+    pub x1: f32
+    pub y1: f32
+    pub label_at: u32
+    pub label_len: u32
+    pub value_at: u32
+    pub value_len: u32
+    pub role: u32
+    pub flags: u32
+}
+
+@repr(C) @derive(Copy)
+pub struct Asked { pub id: u64 = 0, pub value: f64 = 0.0, pub action: u32 = 0, pub spare: u32 = 0 }
+
+pub extern service Reader {
+    fn open(window: u64) = "mq_read_open"
+    fn wanted() -> u32 = "mq_read_wanted"
+    fn tell(nodes: [Node], text: [u8], focus: u64) = "mq_read_tell"
+    fn focus(on: u32) = "mq_read_focus"
+    fn next(mut out: Asked) -> u32 = "mq_read_next"
+    fn close() = "mq_read_close"
+}
+
+const SAY_HEADING: u32 = 8
+const SAY_TEXT: u32 = 9
+const SAY_STATUS: u32 = 10
+
+/// Words on the screen that are not a control. `before` is how many zones came first, which keeps
+/// the two in reading order.
+pub struct Said { pub role: u32, pub level: u32, pub text: str, pub area: Area, before: u64 }
+
+/// How an item reads aloud, when it is not a control.
+fn spoken(item: marque.Item) -> Option<(u32, u32, str)> {
+    let text = match item {
+        .Heading { text } => return .Some((SAY_HEADING, 1, text.clone()))
+        .Subheading { text } => return .Some((SAY_HEADING, 2, text.clone()))
+        .Say { voice: _, before, strong, after } => "$before$strong$after"
+        .Alert { text, .. } => text.clone()
+        .Fact { name, value } => "$name: $value"
+        .Story { text } => text.clone()
+        .Line { name, value } => "$name: ${marque.money(value)}"
+        .Trend { months: _, top } => "Chart of monthly profit over the last two years. The best or worst month was ${marque.money(top)}."
+        .Standing { name, sold, share, .. } => "$name: ${marque.whole(sold)} sold, $share% of sales"
+        .Gone { name, when } => "$name: bankrupt, $when"
+        .ModelRow { name, about, sold, wanted, stock, prototype } => if prototype { "$name, $about: prototype" } else { "$name, $about: ${marque.whole(sold)} sold, ${marque.whole(wanted)} wanted, ${marque.whole(stock)} in stock" }
+        .Mark { name, id: _, value } => "$name: $value out of 100"
+        .Progress { value } => "Progress: $value%"
+        .Number { text } => text.clone()
+        _ => return .None
+    }
+    if text == "" { return .None }
+    .Some((SAY_TEXT, 0, move text))
+}
+
+fn role_code(r: Role) -> u32 { match r { .Button => 0, .Radio => 1, .Check => 2, .Slider => 3, .List => 4, .Option => 5, .Field => 6, .Tab => 7 } }
+
+/// Ids for words count from here, well clear of the controls' own.
+const SAID_IDS: u64 = 1152921504606846976
+
+/// Everything on the screen in reading order, and the text it refers to. `scale` is pixels per point.
+pub fn Desk.tree(d: Desk, scale: f32) -> (Vec<Node>, str) {
+    let nodes: Vec<Node> = Vec.with_capacity(d.zones.len() + d.says.len())
+    let text = ""
+    let s: u64 = 0
+    for i in 0..=d.zones.len() {
+        while s < d.says.len() && d.says[s].before <= i {
+            let w = d.says[s]
+            let at = text.len().to_u32()
+            text.push(w.text)
+            nodes.push(Node {
+                id: SAID_IDS + s, now: w.level.to_f64(), role: w.role, flags: 0
+                x0: w.area.x * scale, y0: w.area.y * scale, x1: (w.area.x + w.area.w) * scale, y1: (w.area.y + w.area.h) * scale
+                label_at: at, label_len: w.text.len().to_u32(), value_at: 0, value_len: 0
+            })
+            s += 1
+        }
+        if i == d.zones.len() { break }
+        let z = d.zones[i]
+        let at = text.len().to_u32()
+        text.push(z.label)
+        let value_at = text.len().to_u32()
+        text.push(z.value)
+        let n = Node {
+            id: z.id, role: role_code(z.role), flags: (if z.on { 0u32 } else { 1 }) + (if z.picked { 2u32 } else { 0 })
+            x0: z.area.x * scale, y0: z.area.y * scale, x1: (z.area.x + z.area.w) * scale, y1: (z.area.y + z.area.h) * scale
+            label_at: at, label_len: z.label.len().to_u32(), value_at: value_at, value_len: z.value.len().to_u32()
+        }
+        if z.act is .Slide { deed: _, lo, hi, step, at: now } {
+            n.now = now.to_f64()
+            n.low = lo.to_f64()
+            n.high = hi.to_f64()
+            n.step = step.to_f64()
+        }
+        nodes.push(n)
+    }
+    (move nodes, move text)
+}
+
+/// Does what a screen reader asked.
+pub fn Desk.answer(mut d: Desk, mut g: marque.Game, a: Asked) {
+    let .Some(i) = d.find(a.id) else { return }
+    if !d.zones[i].on { return }
+    d.ring = true
+    d.focus = a.id
+    match a.action {
+        1 => d.press(mut g, i)
+        2 => d.reveal(d.zones[i].area, d.zones[i].place)
+        3 => { let _ = d.nudge(mut g, 1) }
+        4 => { let _ = d.nudge(mut g, -1) }
+        5 => d.slide_to(mut g, i, (a.value + 0.5).to_i64())
+        _ => {}
+    }
+}

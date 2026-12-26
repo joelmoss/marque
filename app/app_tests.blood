@@ -146,6 +146,58 @@ test "a saved game carries on exactly where it stopped" {
     }
 }
 
+test "a game copied from a browser is taken up, and other text is not" {
+    provide { std.sys.Host, Win } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path()}/"
+        let g = going()
+        assert write_game(folder, .None, g)
+        let bytes = std.sys.Fs.read("${folder}current.marque")?
+        let room = std.enc.base64_encoded_len(bytes.len(), .Standard)
+        let encoded: Vec<u8> = Vec.with_capacity(room)
+        for _ in 0..room { encoded.push(0) }
+        let _ = std.enc.base64_encode_into(bytes, .Standard, mut encoded)
+        let text = std.text.from_utf8_slice(encoded.view_of())?
+        let .Some(back) = game_from_text(" $text\n") else { assert false; return }
+        assert back.cash == g.cash && back.turn == g.turn && marque.firm_name(back) == "Test Motors"
+        for bad in ["".clone(), "hello there".clone(), text[..text.len() - 8].clone()] { assert game_from_text(bad) is .None }
+    }
+}
+
+test "a screen reader hears every control and heading once, and can work them" {
+    provide { Gpu } {
+        let t = table(move going())
+        let view = Gpu.view(Gpu.texture(1100, 700, RGBA8, 1, 1, 1), 0, 1)
+        for screen in 0..7u8 {
+            t.desk.turn_page()
+            t.game.screen = screen
+            show(mut t, view, 1100, 700)
+            let (nodes, text) = t.desk.tree(2.0)
+            assert nodes.len() == t.desk.zones.len() + t.desk.says.len()
+            let headings: u64 = 0
+            for i in 0..nodes.len() {
+                let n = nodes[i]
+                assert n.label_len > 0 && (n.label_at + n.label_len).to_u64() <= text.len()
+                if n.role == SAY_HEADING { headings += 1 }
+                for j in i + 1..nodes.len() { assert nodes[j].id != n.id }
+            }
+            assert headings > 0
+        }
+        t.desk.turn_page()
+        t.game.screen = marque.SCREEN_OFFICE
+        show(mut t, view, 1100, 700)
+        let wage = id_of(IN_PANEL, marque.OP_WAGE, 0, -1)
+        t.desk.answer(mut t.game, Asked { id: wage, action: 5, value: 120.0 })
+        assert t.game.wage == 120
+        show(mut t, view, 1100, 700)
+        t.desk.answer(mut t.game, Asked { id: wage, action: 4 })
+        assert t.game.wage == 115
+        t.desk.answer(mut t.game, Asked { id: id_of(IN_DOCK, marque.OP_SCREEN, 2, 0), action: 1 })
+        assert t.game.screen == marque.SCREEN_LAB
+    }
+}
+
 test "settings survive being written, and nonsense is ignored" {
     provide { std.sys.Host } {
         let dir = std.test.TempDir.new()?

@@ -27,6 +27,9 @@ pub struct Table {
     ink: Ink
     /// Since the last month that ran by itself, and since the last change to save.
     waited: f32 = 0.0
+    /// How long frames are taking, smoothed, and how long since the picture last lost detail.
+    pace: f32 = 0.016
+    steady: f32 = 0.0
     settled: f32 = 0.0
     /// Points in the window for each one in the layout.
     zoom: f32 = 1.0
@@ -57,6 +60,14 @@ pub fn Table.frame(mut t: Table, to: u64, size: Size, dt: f32, still: bool) need
     let w = size.w.to_f32() / t.zoom
     let h = size.h.to_f32() / t.zoom
     let calm = still || t.settings.still
+    // Drop detail rather than frames on a slow GPU, once the first few seconds have settled.
+    t.pace = t.pace * 0.95 + dt * 0.05
+    t.steady += dt
+    if t.pace > 0.03 && t.steady > 4.0 && t.renderer.detail > 0.5 {
+        t.renderer.detail -= 0.25
+        t.steady = 2.0
+        t.pace = 0.016
+    }
     if t.desk.running && t.game.phase == 1 && !t.desk.menu {
         t.waited += dt
         if t.waited >= MONTH {
@@ -80,7 +91,7 @@ pub fn Table.frame(mut t: Table, to: u64, size: Size, dt: f32, still: bool) need
 }
 
 /// Takes one event. Returns false when it asks to leave.
-pub fn Table.event(mut t: Table, from: Event) -> bool needs { Win } {
+pub fn Table.event(mut t: Table, from: Event) -> bool needs { Win, Reader } {
     let e = Event { x: from.x / t.zoom, y: from.y / t.zoom, ..from }
     match e.kind {
         EV_QUIT => return false
@@ -91,7 +102,11 @@ pub fn Table.event(mut t: Table, from: Event) -> bool needs { Win } {
             t.desk.typed(mut t.game, std.text.from_utf8_slice(said[..n]) ?? "")
         }
         EV_PADDED => t.desk.pad(mut t.game, e.button)
-        EV_BLURRED => t.desk.let_go()
+        EV_BLURRED => {
+            t.desk.let_go()
+            Reader.focus(0)
+        }
+        EV_FOCUSED => Reader.focus(1)
         EV_MOVED => t.desk.pointer(mut t.game, mut t.picture, e)
         EV_PRESSED => t.desk.pointer(mut t.game, mut t.picture, e)
         EV_RELEASED => t.desk.pointer(mut t.game, mut t.picture, e)
@@ -145,6 +160,15 @@ fn Table.orders(mut t: Table) -> bool needs { Win, std.sys.Fs } {
                 t.take_up(move g)
                 t.desk.changed = true
             } else { t.told = "That saved game could not be read." }
+            OP_PASTE => {
+                let text: Vec<u8> = Vec.with_capacity(16384)
+                for _ in 0..16384u64 { text.push(0) }
+                let n = Win.paste(mut text)
+                if game_from_text(std.text.from_utf8_slice(text.view_of()[..n]) ?? "") is .Some(g) {
+                    t.take_up(move g)
+                    t.desk.changed = true
+                } else { t.told = "There is no saved game on the clipboard, or it is from another version." }
+            }
             OP_FULL => t.settings.full = if o.a < 0 { !t.settings.full } else { o.a == 1 }
             OP_SIZE => t.settings.size = o.a.to_u8()
             OP_STILL => t.settings.still = o.a == 1
@@ -175,7 +199,7 @@ fn Table.orders(mut t: Table) -> bool needs { Win, std.sys.Fs } {
 /// Plays until the window closes. `hidden` keeps the window off the screen, and `frames` above 0
 /// stops after that many, so the whole path to the display can be checked by a script. Saves go in
 /// `folder`, or where the system keeps such things when it is empty.
-pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, std.sys.Stdio, std.sys.Fs } {
+pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, Reader, std.sys.Stdio, std.sys.Fs } {
     if Win.open("Marque", 1440, 900, LEAST_W, LEAST_H, if hidden { 1 } else { 0 }) == 0 {
         let said: [u8; 512] = [0; 512]
         let n = Win.fault(mut said)
@@ -204,6 +228,10 @@ pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, std.
     // A script's window leaves the player's own saves alone.
     if folder != "" { t.settle_in("$folder/") } else if !hidden && frames == 0 { t.settle_in(std.text.from_utf8_slice(place[..long]) ?? "") }
     if t.settings.full { Win.fullscreen(1) }
+    if !hidden {
+        Reader.open(Win.handle())
+        Win.show()
+    }
     let size = Size {}
     let shown = Size {}
     let last = std.perf.now_ns()
@@ -215,6 +243,8 @@ pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, std.
     while open {
         let e = Event {}
         while Win.next(0, mut e) != 0 { if !t.event(e) { open = false } }
+        let a = Asked {}
+        while Reader.next(mut a) != 0 { t.desk.answer(mut t.game, a) }
         if !t.orders() { open = false }
 
         Win.size(mut size)
@@ -226,6 +256,11 @@ pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, std.
         let dt = std.f32.min((now - last).to_f32() / 1.0e9, LONGEST)
         last = now
 
+        if Gpu.lost() != 0 {
+            if t.desk.changed { t.save() }
+            Win.alert("The graphics driver stopped working, so Marque has to close. Your game is saved.")
+            break
+        }
         let to = if size.px_w > 0 && size.px_h > 0 { Gpu.acquire() } else { 0 }
         if to == 0 {
             // Covered or minimised: wait for something to happen rather than spin.
@@ -237,6 +272,10 @@ pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, std.
         t.frame(to, size, dt, false)
         Gpu.present()
         drawn += 1
+        if Reader.wanted() != 0 {
+            let (nodes, text) = t.desk.tree(size.px_w.to_f32() / size.w.to_f32() * t.zoom)
+            Reader.tell(nodes.view_of(), text, if t.desk.find(t.desk.focus).is_some() { t.desk.focus } else { 0 })
+        }
         if frames > 0 && drawn >= frames { open = false }
 
         if t.desk.typing() != typing {
@@ -251,6 +290,7 @@ pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, std.
     }
     if t.desk.changed { t.save() }
     let wrong = fault()
+    Reader.close()
     Win.close()
     if frames > 0 { std.sys.Stdio.eprintln("drew $drawn frames at ${shown.px_w}x${shown.px_h}, missed $missed") }
     if wrong != "" {

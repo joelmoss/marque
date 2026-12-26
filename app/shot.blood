@@ -55,6 +55,7 @@ pub fn shot(args: [str], path: str) -> u8 needs { Gpu, Win, std.sys.Fs, std.sys.
             t.desk.key(mut t.game, std.num.parse_u32(key)?, 0, false)
             let _ = t.orders()
             t.frame(view, size_, 0.0, true)
+            Gpu.submit()
         }
         if has(args, "--bare") {
             t.desk.arrange(t.game, size_.w.to_f32(), size_.h.to_f32())

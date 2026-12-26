@@ -1,7 +1,7 @@
 /// Draws whatever the game puts in its vertex buffer. Knows nothing about cars or companies.
 namespace marque.app
 
-const SHADOW: u32 = 2048
+const SHADOW: u32 = 4096
 const SAMPLES: u32 = 4
 const BLOOMS: u64 = 4
 /// Floats in the shaders' `Frame`, in one instance, and in one draw from the game.
@@ -17,6 +17,7 @@ const DEPTH: u32 = 2
 const REPLACE: u32 = 0
 const OVER: u32 = 1
 const ADD: u32 = 2
+const MULTIPLY: u32 = 3
 
 const HOLDS_NUMBERS: u32 = 0
 const HOLDS_VERTICES: u32 = 1
@@ -58,6 +59,10 @@ struct Targets {
     ups: [u64; 4] = [0; 4]
     maps: u64 = 0
     shrink: u64 = 0
+    /// How open each place is to the sky, at half size, and what the passes for it read.
+    open: u64 = 0
+    depths: u64 = 0
+    openness: u64 = 0
     last: u64 = 0
 }
 
@@ -71,6 +76,10 @@ pub struct Renderer {
     copy: u64
     down: u64
     up: u64
+    hollow: u64
+    settle: u64
+    depths_layout: u64
+    open_layout: u64
     last: u64
     maps_layout: u64
     finish_layout: u64
@@ -90,11 +99,15 @@ pub struct Renderer {
     instances: u64 = 0
     instance_room: u64 = 0
     targets: Targets
+    /// The share of the window's pixels to draw the picture at, each way. Text is always sharp.
+    pub detail: f32 = 1.0
     /// Kept between frames so that drawing does not allocate.
     numbers: Vec<f32>
 }
 
 const MAPS: [u32; 4] = [DEPTHS, COMPARE, PICTURE, SMOOTH]
+const DEPTHS_ONLY: [u32; 1] = [SAMPLED_DEPTHS]
+const OPENNESS: [u32; 2] = [SAMPLED_DEPTHS, PICTURE]
 const FINISHES: [u32; 4] = [PICTURE, PICTURE, SMOOTH, NUMBERS]
 /// A vertex is position, normal, then material and a spare. An instance is a matrix and a paint.
 const MESH_BUFFERS: [u32; 13] = [32, 0, 3, 3, 2, 0, 80, 1, 4, 4, 4, 4, 4]
@@ -108,6 +121,9 @@ pub fn Renderer.new(output: u32) -> Renderer needs { Gpu } {
     let eye_layout = Gpu.layout([NUMBERS])
     let maps_layout = Gpu.layout(MAPS)
     let finish_layout = Gpu.layout(FINISHES)
+    let depths_layout = Gpu.layout(DEPTHS_ONLY)
+    let open_layout = Gpu.layout(OPENNESS)
+    let hollows = Gpu.shader(HOLLOW_WGSL)
     let places = [eye_layout, maps_layout]
     let ends = [finish_layout]
 
@@ -131,6 +147,10 @@ pub fn Renderer.new(output: u32) -> Renderer needs { Gpu } {
         down: Gpu.pipeline(flat, "screen_vs", "down_fs", ends, NO_BUFFERS)
         up: Gpu.pipeline(Recipe { blend: ADD, ..flat }, "screen_vs", "up_fs", ends, NO_BUFFERS)
         last: Gpu.pipeline(Recipe { target: output, ..flat }, "screen_vs", "final_fs", ends, NO_BUFFERS)
+        hollow: Gpu.pipeline(Recipe { shader: hollows, target: HDR }, "screen_vs", "hollow_fs", [eye_layout, depths_layout], NO_BUFFERS)
+        settle: Gpu.pipeline(Recipe { shader: hollows, target: HDR, blend: MULTIPLY }, "screen_vs", "settle_fs", [eye_layout, open_layout], NO_BUFFERS)
+        depths_layout: depths_layout
+        open_layout: open_layout
         maps_layout: maps_layout
         finish_layout: finish_layout
         smooth: smooth
@@ -171,7 +191,7 @@ pub fn Renderer.upload(mut r: Renderer, mesh: [f32]) needs { Gpu } {
 }
 
 fn Targets.add(mut t: Targets, w: u32, h: u32, format: u32, samples: u32) -> u64 needs { Gpu } {
-    let texture = Gpu.texture(w, h, format, samples, 1, 1)
+    let texture = Gpu.texture(w, h, format, samples, 1, 2)
     let view = Gpu.view(texture, 0, 1)
     t.owned.push((FREE_VIEW, view))
     t.owned.push((FREE_TEXTURE, texture))
@@ -191,8 +211,8 @@ fn Renderer.resize(mut r: Renderer, w: u32, h: u32) needs { Gpu } {
     t.samples = t.add(w, h, HDR, SAMPLES)
     t.depth = t.add(w, h, DEPTH, SAMPLES)
     t.color = t.add(w, h, HDR, 1)
-    let mw = std.num.max(w / 2, 8)
-    let mh = std.num.max(h / 2, 8)
+    let mw = std.num.max(w, 8)
+    let mh = std.num.max(h, 8)
     let mirror = Gpu.texture(mw, mh, HDR, 1, 2, 1)
     t.mirror = Gpu.view(mirror, 0, 1)
     t.mirror_small = Gpu.view(mirror, 1, 1)
@@ -206,6 +226,11 @@ fn Renderer.resize(mut r: Renderer, w: u32, h: u32) needs { Gpu } {
     }
     t.maps = Gpu.group(r.maps_layout, MAPS, [r.shadow_map, r.compare, mirror_all, r.smooth])
     t.owned.push((FREE_GROUP, t.maps))
+    t.open = t.add(std.num.max(w / 2, 1), std.num.max(h / 2, 1), HDR, 1)
+    t.depths = Gpu.group(r.depths_layout, DEPTHS_ONLY, [t.depth])
+    t.openness = Gpu.group(r.open_layout, OPENNESS, [t.depth, t.open])
+    t.owned.push((FREE_GROUP, t.depths))
+    t.owned.push((FREE_GROUP, t.openness))
     r.targets = move t
 
     // A pass may not read what it draws on, so those without bloom name their source twice.
@@ -233,9 +258,11 @@ fn put_frame(mut out: Vec<f32>, f: [f32], look: Look, vp: u64, up: f32, inverse:
     }
 }
 
-/// Draws one frame from the game, `f`, over the whole of the view `output`.
-pub fn Renderer.draw(mut r: Renderer, output: u64, w: u32, h: u32, f: [f32], look: Look) needs { Gpu } {
+/// Draws one frame from the game, `f`, over the whole of the view `output`, which is `wide` by `high`.
+pub fn Renderer.draw(mut r: Renderer, output: u64, wide: u32, high: u32, f: [f32], look: Look) needs { Gpu } {
     if r.vertices == 0 { return }
+    let w = std.num.max((wide.to_f32() * r.detail).to_u32(), 8)
+    let h = std.num.max((high.to_f32() * r.detail).to_u32(), 8)
     r.resize(w, h)
     let count = f[40].to_u64()
 
@@ -280,12 +307,21 @@ pub fn Renderer.draw(mut r: Renderer, output: u64, w: u32, h: u32, f: [f32], loo
         screen(r.copy, r.targets.shrink, r.targets.mirror_small, false)
     }
 
-    Gpu.pass(r.targets.samples, r.targets.color, r.targets.depth, 0, 0)
+    Gpu.pass(r.targets.samples, r.targets.color, r.targets.depth, 0, 1)
     Gpu.bind(0, r.player.group)
     Gpu.bind(1, r.targets.maps)
     Gpu.use_pipeline(r.sky)
     Gpu.draw(0, 3, 0, 1)
     r.parts(f, 0, r.solid, r.clear)
+
+    // Darken corners and the ground under things, where less of the sky can reach.
+    for (pipeline, group, to, keep) in [(r.hollow, r.targets.depths, r.targets.open, 0u32), (r.settle, r.targets.openness, r.targets.color, 1)] {
+        Gpu.pass(to, 0, 0, keep, 0)
+        Gpu.use_pipeline(pipeline)
+        Gpu.bind(0, r.player.group)
+        Gpu.bind(1, group)
+        Gpu.draw(0, 3, 0, 1)
+    }
 
     for i in 0..BLOOMS { screen(r.down, r.targets.downs[i], r.targets.blooms[i], false) }
     for k in 1..BLOOMS {

@@ -29,10 +29,15 @@ const EV_KEYED: u32 = 7
 const EV_TYPED: u32 = 8
 const EV_BLURRED: u32 = 9
 const EV_PADDED: u32 = 10
+const EV_FOCUSED: u32 = 11
 
 pub extern service Win {
     fn open(title: [u8], w: u32, h: u32, least_w: u32, least_h: u32, hidden: u32) -> u32 = "mq_win_open"
+    fn handle() -> u64 = "mq_win_handle"
+    fn show() = "mq_win_show"
     fn fault(mut out: [u8]) -> u64 = "mq_win_fault"
+    fn paste(mut out: [u8]) -> u64 = "mq_win_paste"
+    fn alert(text: [u8]) = "mq_win_alert"
     fn native(mut out: [u64]) -> u32 = "mq_win_native"
     fn size(mut out: Size) = "mq_win_size"
     fn next(wait_ms: u32, mut out: Event) -> u32 = "mq_win_next"

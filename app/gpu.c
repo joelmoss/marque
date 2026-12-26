@@ -14,6 +14,7 @@ static WGPUQueue queue;
 static WGPUCommandEncoder encoder;
 static WGPURenderPassEncoder pass;
 static char fault[2048];
+static bool lost;
 
 static void *ptr(uint64_t h) { return (void *)(uintptr_t)h; }
 static uint64_t num(const void *p) { return (uint64_t)(uintptr_t)p; }
@@ -46,6 +47,13 @@ static void on_error(WGPUDevice const *d, WGPUErrorType t, WGPUStringView m, voi
     (void)d; (void)t; (void)u1; (void)u2;
     keep_fault(m);
 }
+// The driver has given up on the device, and using it again would end the program.
+static void on_lost(WGPUDevice const *d, WGPUDeviceLostReason why, WGPUStringView m, void *u1, void *u2) {
+    (void)d; (void)u1; (void)u2;
+    if (why == WGPUDeviceLostReason_Destroyed) return;
+    lost = true;
+    keep_fault(m);
+}
 static void on_map(WGPUMapAsyncStatus s, WGPUStringView m, void *done, void *u2) {
     (void)u2;
     if (s == WGPUMapAsyncStatus_Success) *(bool *)done = true; else keep_fault(m);
@@ -65,6 +73,8 @@ uint32_t mq_gpu_open(void) {
     if (!adapter) return 0;
     WGPUDeviceDescriptor ask = WGPU_DEVICE_DESCRIPTOR_INIT;
     ask.uncapturedErrorCallbackInfo.callback = on_error;
+    ask.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
+    ask.deviceLostCallbackInfo.callback = on_lost;
     WGPURequestDeviceCallbackInfo have = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
     have.mode = WGPUCallbackMode_AllowProcessEvents;
     have.callback = on_device;
@@ -74,6 +84,8 @@ uint32_t mq_gpu_open(void) {
     queue = wgpuDeviceGetQueue(device);
     return 1;
 }
+
+uint32_t mq_gpu_lost(void) { wgpuInstanceProcessEvents(instance); return lost; }
 
 size_t mq_gpu_name(uint8_t *out, size_t cap) {
     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
@@ -122,7 +134,8 @@ void mq_gpu_write(uint64_t buffer, uint64_t at, const float *data, size_t n) {
     if (n) wgpuQueueWriteBuffer(queue, ptr(buffer), at, data, n * sizeof *data);
 }
 
-// Drawn textures are targets. The others are filled with mq_gpu_fill.
+// Drawn textures are targets, and 2 makes one with several samples readable too. Those not drawn
+// are filled with mq_gpu_fill.
 uint64_t mq_gpu_texture(uint32_t w, uint32_t h, uint32_t format, uint32_t samples, uint32_t levels, uint32_t drawn) {
     WGPUTextureDescriptor d = WGPU_TEXTURE_DESCRIPTOR_INIT;
     d.size = (WGPUExtent3D){ w, h, 1 };
@@ -131,6 +144,7 @@ uint64_t mq_gpu_texture(uint32_t w, uint32_t h, uint32_t format, uint32_t sample
     d.mipLevelCount = levels;
     d.usage = drawn ? WGPUTextureUsage_RenderAttachment : WGPUTextureUsage_CopyDst;
     if (samples == 1) d.usage |= WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc;
+    else if (drawn == 2) d.usage |= WGPUTextureUsage_TextureBinding;
     return num(wgpuDeviceCreateTexture(device, &d));
 }
 
@@ -174,6 +188,7 @@ uint64_t mq_gpu_layout(const uint32_t *kinds, size_t n) {
             case 1: e[i].texture.sampleType = WGPUTextureSampleType_Float; e[i].texture.viewDimension = WGPUTextureViewDimension_2D; break;
             case 2: e[i].texture.sampleType = WGPUTextureSampleType_Depth; e[i].texture.viewDimension = WGPUTextureViewDimension_2D; break;
             case 3: e[i].sampler.type = WGPUSamplerBindingType_Filtering; break;
+            case 5: e[i].texture.sampleType = WGPUTextureSampleType_Depth; e[i].texture.viewDimension = WGPUTextureViewDimension_2D; e[i].texture.multisampled = true; break;
             default: e[i].sampler.type = WGPUSamplerBindingType_Comparison; break;
         }
     }
@@ -190,7 +205,7 @@ uint64_t mq_gpu_group(uint64_t layout, const uint32_t *kinds, size_t n, const ui
         e[i] = (WGPUBindGroupEntry)WGPU_BIND_GROUP_ENTRY_INIT;
         e[i].binding = (uint32_t)i;
         if (kinds[i] == 0) e[i].buffer = ptr(things[i]);
-        else if (kinds[i] <= 2) e[i].textureView = ptr(things[i]);
+        else if (kinds[i] <= 2 || kinds[i] == 5) e[i].textureView = ptr(things[i]);
         else e[i].sampler = ptr(things[i]);
     }
     WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
@@ -204,7 +219,7 @@ uint64_t mq_gpu_group(uint64_t layout, const uint32_t *kinds, size_t n, const ui
 typedef struct {
     uint64_t shader;
     uint32_t target;      // a format, or 0 to draw depth alone
-    uint32_t blend;       // 0 replaces, 1 lays premultiplied colour over, 2 adds
+    uint32_t blend;       // 0 replaces, 1 lays premultiplied colour over, 2 adds, 3 multiplies
     uint32_t depth;       // 0 none, 1 nearer wins and is written, 2 nearer wins unwritten, 3 ignored
     uint32_t samples;
     int32_t bias;
@@ -246,6 +261,7 @@ uint64_t mq_gpu_pipeline(const Recipe *r, const uint8_t *vs, size_t vs_len, cons
     WGPUPipelineLayout layout = wgpuDeviceCreatePipelineLayout(device, &pl);
 
     WGPUBlendComponent mix = { WGPUBlendOperation_Add, WGPUBlendFactor_One, r->blend == 2 ? WGPUBlendFactor_One : WGPUBlendFactor_OneMinusSrcAlpha };
+    if (r->blend == 3) mix = (WGPUBlendComponent){ WGPUBlendOperation_Add, WGPUBlendFactor_Zero, WGPUBlendFactor_Src };
     WGPUBlendState blend = { mix, mix };
     WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
     color.format = format_of(r->target);
@@ -315,6 +331,7 @@ void mq_gpu_submit(void) {
     wgpuCommandEncoderRelease(encoder);
     encoder = NULL;
     if (!done) return;
+    if (lost) { wgpuCommandBufferRelease(done); return; }
     wgpuQueueSubmit(queue, 1, &done);
     wgpuCommandBufferRelease(done);
 }
@@ -375,6 +392,7 @@ void mq_gpu_fit(uint32_t w, uint32_t h) {
 
 // The view to draw the next frame on, or 0 when the window has nowhere to show one.
 uint64_t mq_gpu_acquire(void) {
+    if (lost) return 0;
     for (int again = 0; again < 2; again++) {
         drop_shown();
         wgpuSurfaceGetCurrentTexture(surface, &shown);
@@ -391,7 +409,7 @@ uint64_t mq_gpu_acquire(void) {
 
 void mq_gpu_present(void) {
     mq_gpu_submit();
-    wgpuSurfacePresent(surface);
+    if (!lost) wgpuSurfacePresent(surface);
     drop_shown();
 }
 
@@ -400,6 +418,7 @@ uint32_t mq_gpu_read(uint64_t texture, uint32_t w, uint32_t h, uint8_t *out, siz
     uint32_t row = (w * 4 + 255) & ~255u;
     if (cap < (size_t)w * h * 4) return 0;
     mq_gpu_submit();
+    if (lost) return 0;
     WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
     bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
     bd.size = (uint64_t)row * h;

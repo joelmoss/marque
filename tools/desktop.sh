@@ -22,7 +22,7 @@ case "$(uname -s)" in
     rm -rf dist/Marque.app
     mkdir -p "$app/MacOS/lib" "$app/Resources" dist/icon.iconset
     blood build marque.app.main --release -o "$app/MacOS/marque"
-    cp app/vendor/lib/libSDL3.dylib "$app/MacOS/lib/"
+    cp app/vendor/lib/*.dylib "$app/MacOS/lib/"
     cp web/OFL.txt "$app/Resources/"
     cp app/Info.plist "$app/"
     for s in 16 32 128 256 512; do
@@ -32,7 +32,7 @@ case "$(uname -s)" in
     iconutil -c icns dist/icon.iconset -o "$app/Resources/icon.icns"
     rm -rf dist/icon.iconset
     # Signed for this machine only. Handing it out needs a Developer ID: set SIGN_AS to use one.
-    codesign --force --options runtime --sign "${SIGN_AS:--}" "$app/MacOS/lib/libSDL3.dylib"
+    codesign --force --options runtime --sign "${SIGN_AS:--}" "$app"/MacOS/lib/*.dylib
     codesign --force --options runtime --entitlements app/entitlements.plist --sign "${SIGN_AS:--}" dist/Marque.app
     ;;
   Linux)

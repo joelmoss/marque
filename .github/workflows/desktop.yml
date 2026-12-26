@@ -39,6 +39,7 @@ jobs:
           case '${{ matrix.archive }}' in *.zip) unzip -q '${{ matrix.archive }}' ;; *) tar -xzf '${{ matrix.archive }}' ;; esac
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: tools/vendor.sh
+      - run: blood pkg fetch
       - name: Rules
         run: blood test game_tests.blood
       - name: Desktop tests
@@ -49,9 +50,11 @@ jobs:
       - name: Draw to a display
         if: runner.os == 'Linux'
         run: SDL_VIDEODRIVER=x11 xvfb-run -a -s "-screen 0 1600x1000x24" dist/Marque/marque --frames 20
+      # Artifacts lose the permission to run, which an archive inside them keeps.
+      - name: Archive
+        run: tar -C dist -czf "Marque-$RUNNER_OS.tar.gz" "$([ -d dist/Marque.app ] && echo Marque.app || echo Marque)"
       - uses: actions/upload-artifact@v4
         with:
           name: Marque-${{ runner.os }}
-          path: |
-            dist/Marque
-            dist/Marque.app
+          path: Marque-${{ runner.os }}.tar.gz
+          if-no-files-found: error

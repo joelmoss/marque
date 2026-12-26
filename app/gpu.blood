@@ -10,6 +10,8 @@ pub const PICTURE: u32 = 1
 pub const DEPTHS: u32 = 2
 pub const SMOOTH: u32 = 3
 pub const COMPARE: u32 = 4
+/// Depths with several samples to a pixel.
+pub const SAMPLED_DEPTHS: u32 = 5
 
 /// How a pipeline draws. The fields are explained in `gpu.c`, which reads the same layout.
 @repr(C) @derive(Copy)
@@ -25,6 +27,7 @@ pub struct Recipe {
 
 pub extern service Gpu {
     fn open() -> u32 = "mq_gpu_open"
+    fn lost() -> u32 = "mq_gpu_lost"
     fn name(mut out: [u8]) -> u64 = "mq_gpu_name"
     fn fault(mut out: [u8]) -> u64 = "mq_gpu_fault"
     fn shader(code: [u8]) -> u64 = "mq_gpu_shader"

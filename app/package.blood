@@ -5,16 +5,16 @@ Package {
     entry: "marque.app.main"
     deps: [Dep { name: "marque" }, Dep { name: "image", source: .Blood }]
     ffi: Ffi {
-        symbols: ["mq_gpu_*", "mq_win_*"]
+        symbols: ["mq_gpu_*", "mq_win_*", "mq_read_*"]
         common: Link {
-            c_sources: ["gpu.c", "window.c"]
+            c_sources: ["gpu.c", "window.c", "reader.c"]
             include_dirs: ["vendor/include"]
             c_flags: ["-std=c17"]
-            libs: ["wgpu_native", "SDL3"]
+            libs: ["wgpu_native", "SDL3", "accesskit"]
             ld_flags: ["-Lvendor/lib"]
         }
         macos: Link {
-            frameworks: ["Foundation", "Metal", "QuartzCore", "CoreGraphics", "IOKit", "IOSurface"]
+            frameworks: ["Foundation", "Metal", "QuartzCore", "CoreGraphics", "IOKit", "IOSurface", "AppKit"]
             ld_flags: ["-Wl,-rpath,@loader_path/lib"]
         }
         linux: Link { libs: ["m", "dl"], ld_flags: ["-pthread"] }

@@ -172,18 +172,18 @@ pub fn Ink.icon(mut k: Ink, i: u64, x: f32, y: f32, size: f32, width: f32, color
 // ---- Icons --------------------------------------------------------------------------------------
 
 /// Reads the numbers and commands of an SVG path.
-struct Reader { text: str, at: u64 = 0 }
+struct Path { text: str, at: u64 = 0 }
 
-fn Reader.skip(mut r: Reader) { while r.at < r.text.len() && (r.text.byte(r.at) == ' ' || r.text.byte(r.at) == ',') { r.at += 1 } }
+fn Path.skip(mut r: Path) { while r.at < r.text.len() && (r.text.byte(r.at) == ' ' || r.text.byte(r.at) == ',') { r.at += 1 } }
 
-fn Reader.more(mut r: Reader) -> bool {
+fn Path.more(mut r: Path) -> bool {
     r.skip()
     if r.at >= r.text.len() { return false }
     let c = r.text.byte(r.at)
     c == '-' || c == '.' || (c >= '0' && c <= '9')
 }
 
-fn Reader.number(mut r: Reader) -> f32 {
+fn Path.number(mut r: Path) -> f32 {
     r.skip()
     let sign: f32 = 1.0
     if r.at < r.text.len() && r.text.byte(r.at) == '-' {
@@ -207,7 +207,7 @@ fn Reader.number(mut r: Reader) -> f32 {
 fn lines_of(icon: str) -> Vec<f32> {
     let out: Vec<f32> = []
     let from = std.text.find(icon, "d='") ?? 0
-    let r = Reader { text: icon[from + 3..icon.len() - 3].clone() }
+    let r = Path { text: icon[from + 3..icon.len() - 3].clone() }
     let x: f32 = 0.0
     let y: f32 = 0.0
     let sx: f32 = 0.0

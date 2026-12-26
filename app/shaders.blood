@@ -414,3 +414,70 @@ struct Point {
   return mix(edge, fill, inside) * clamp(.5 - d, 0., 1.);
 }
 "#
+
+pub const HOLLOW_WGSL: str = r#"// Finds how hemmed in each place is from the depths around it, at half size, and then darkens the
+// picture by that, smoothed without spilling over edges.
+diagnostic(off, derivative_uniformity);
+struct Frame {
+  vp: mat4x4f,
+  light: mat4x4f,
+  inverse: mat4x4f,
+  eye: vec3f, mirror: f32,
+  sun: vec3f, time: f32,
+  livery: vec3f, finish: f32,
+  foot: vec3f, scene: f32,
+  view: vec2f, fade: f32, spare: f32,
+  lands: array<vec4f, 8>,
+}
+@group(0) @binding(0) var<uniform> u: Frame;
+@group(1) @binding(0) var depths: texture_depth_multisampled_2d;
+@group(1) @binding(1) var open_map: texture_2d<f32>;
+
+@vertex fn screen_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return vec4f(select(-1., 3., i == 1u), select(-1., 3., i == 2u), 1., 1.);
+}
+
+fn depth_at(px: vec2i) -> f32 { return textureLoad(depths, clamp(px, vec2i(0), vec2i(u.view) - 1), 0); }
+fn place(px: vec2i, d: f32) -> vec3f {
+  let ndc = (vec2f(px) + .5) / u.view * 2. - 1.;
+  let p = u.inverse * vec4f(ndc.x, -ndc.y, d * 2. - 1., 1.); return p.xyz / p.w;
+}
+fn place_at(px: vec2i) -> vec3f { return place(px, depth_at(px)); }
+fn h21(q: vec2f) -> f32 { var p = fract(q * vec2f(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+
+@fragment fn hollow_fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let px = vec2i(at.xy * 2.); let d = depth_at(px);
+  if (d >= 1.) { return vec4f(1., 1e5, 0., 1.); }
+  let p = place(px, d); let away = length(p - u.eye);
+  // Take the nearer neighbour on each side, so that edges keep their own slope.
+  let r = place_at(px + vec2i(2, 0)) - p; let l = p - place_at(px - vec2i(2, 0));
+  let b = place_at(px + vec2i(0, 2)) - p; let t = p - place_at(px - vec2i(0, 2));
+  var n = normalize(cross(select(l, r, dot(r, r) < dot(l, l)), select(t, b, dot(b, b) < dot(t, t))));
+  if (dot(n, u.eye - p) < 0.) { n = -n; }
+  let scene = i32(u.scene);
+  var reach = .45; if (scene == 0) { reach = 5.; } else if (scene == 3) { reach = 1.1; }
+  let focal = length(vec3f(u.vp[0].y, u.vp[1].y, u.vp[2].y));
+  let wide = min(reach * focal / away * u.view.y * .5, u.view.y * .12);
+  if (wide < 2.) { return vec4f(1., away, 0., 1.); }
+  let spin = h21(at.xy) * 6.283; var sum = 0.;
+  for (var i = 0; i < 16; i++) {
+    let k = (f32(i) + .5) / 16.; let a = f32(i) * 2.39996 + spin;
+    let v = place_at(px + vec2i(vec2f(cos(a), sin(a)) * k * wide)) - p; let far = dot(v, v);
+    sum += max(dot(v, n) - away * .0015, 0.) / (far + reach * reach * .01) * max(1. - far / (reach * reach), 0.);
+  }
+  return vec4f(clamp(1. - sum * reach * .2, .2, 1.), away, 0., 1.);
+}
+
+@fragment fn settle_fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let px = vec2i(at.xy); let d = depth_at(px); if (d >= 1.) { return vec4f(1.); }
+  let away = length(place(px, d) - u.eye); let size = vec2i(textureDimensions(open_map));
+  var sum = 0.; var all = 0.;
+  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) {
+    let o = textureLoad(open_map, clamp(px / 2 + vec2i(x, y), vec2i(0), size - 1), 0).rg;
+    let w = 1. / (.02 + abs(o.g - away) / away * 8.); sum += o.r * w; all += w;
+  } }
+  // What the haze already hides should not be darkened again.
+  let haze = select(0., smoothstep(110., 300., away), i32(u.scene) == 0);
+  return vec4f(vec3f(mix(sum / all, 1., haze)), 1.);
+}
+"#

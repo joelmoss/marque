@@ -66,6 +66,8 @@ pub struct Zone {
 
 pub struct Desk {
     pub zones: Vec<Zone>
+    /// The words between them, for a screen reader.
+    pub says: Vec<Said>
     pub focus: u64 = 0
     /// Whether the player is using keys or a pad, and so needs to see where they are.
     pub ring: bool = false
@@ -106,7 +108,7 @@ pub struct Desk {
 @derive(Copy, Eq)
 enum After { Other, Heading, Paragraph }
 
-pub fn Desk.new() -> Desk { Desk { zones: [], orders: [] } }
+pub fn Desk.new() -> Desk { Desk { zones: [], says: [], orders: [] } }
 
 /// Starts again from the top of a new page.
 pub fn Desk.turn_page(mut d: Desk) {
@@ -436,6 +438,8 @@ fn Desk.zone(mut d: Desk, id: u64, area: Area, move act: Act, on: bool, role: Ro
     d.zones.push(Zone { id: id, area: area, seen: d.seen, act: move act, on: on, role: role, label: move label, value: move value, picked: picked, place: d.place })
 }
 
+fn Desk.speak(mut d: Desk, role: u32, level: u32, text: str, area: Area) { d.says.push(Said { role: role, level: level, text: text.clone(), area: area, before: d.zones.len() }) }
+
 fn Desk.is_hot(d: Desk, area: Area) -> bool { holds(area, d.px, d.py) && holds(d.seen, d.px, d.py) && !d.dragging }
 
 /// Shows where the keys are. It is drawn outside the control, so nothing is covered.
@@ -548,6 +552,7 @@ fn Desk.items(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, to: u64, x:
     let total = false
     while i < to {
         let was = d.after
+        let top = d.y
         d.after = .Other
         match page.items[i] {
             .Open { group } => {
@@ -765,6 +770,7 @@ fn Desk.items(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, to: u64, x:
             }
             _ => {}
         }
+        if !d.measuring && spoken(page.items[i]) is .Some((role, level, text)) { d.speak(role, level, text, Area { x: x, y: top, w: w, h: d.y - top }) }
         i += 1
     }
 }
@@ -962,6 +968,7 @@ fn bar(mut d: Desk, mut k: Ink, b: marque.Bar, w: f32) needs { Gpu } {
     k.box(Area { x: 0.0, y: 0.0, w: firm, h: BAR_H }, hex)
     let _ = k.text(20.0, 29.0, b.firm, 19.0, EXTRABOLD, on, -0.01)
     let _ = k.text(20.0, 49.0, b.date, SMALL, SEMIBOLD, on)
+    d.speak(SAY_TEXT, 0, "${b.firm}, ${b.date}", Area { x: 0.0, y: 0.0, w: firm, h: BAR_H })
 
     // The buttons go in first, since the figures make do with what is left.
     let end = w - GAP
@@ -1010,6 +1017,7 @@ fn bar(mut d: Desk, mut k: Ink, b: marque.Bar, w: f32) needs { Gpu } {
         if x + wide > end - 12.0 { break }
         let _ = k.text(x, 26.0, name, 13.0, REGULAR, 0xA9C2B3FF)
         let _ = k.text(x, 49.0, value, 20.0, BOLD, if bad { 0xFFB3A4FF } else { 0xEAF2EAFF })
+        d.speak(SAY_TEXT, 0, "$name: $value", Area { x: x, y: 12.0, w: wide, h: 44.0 })
         x += wide + 32.0
     }
 }
@@ -1098,6 +1106,7 @@ fn wire(mut d: Desk, mut k: Ink, g: marque.Game, room: f32, still: bool) needs {
         d.measuring = false
         k.box(Area { x: GAP, y: y, w: w, h: tall + 17.0 }, C_DEEP - (left * 180.0).to_u32(), 9.0)
         let _ = d.words(mut k, GAP + 14.0, y + 10.0, w - 28.0, text, SEMIBOLD, SMALL, SMALL_H, 0xEAF2EAFF - (left * 180.0).to_u32())
+        d.speak(SAY_STATUS, 0, text, Area { x: GAP, y: y, w: w, h: tall + 17.0 })
         y += tall + 23.0
     }
 }
@@ -1105,6 +1114,7 @@ fn wire(mut d: Desk, mut k: Ink, g: marque.Game, room: f32, still: bool) needs {
 /// Lays out and draws everything over the picture. The window is `w` by `h` points.
 pub fn Desk.draw(mut d: Desk, mut k: Ink, g: marque.Game, page: marque.Page, p: Picture, w: f32, h: f32, dt: f32, still: bool) needs { Gpu } {
     d.zones.clear()
+    d.says.clear()
     d.since += dt
     d.blink += dt
     if g.turn != d.turn {

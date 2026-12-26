@@ -213,6 +213,6 @@ fn Writer.write(mut w: Writer, mut h: str, item: Item) {
         .Number { text } => h.push("<b>$text</b>")
         .Name { text } => h.push("<label class='name'>Company name<input type='text' data-h='name' maxlength='20' value='$text' placeholder='Marque Motors' autocomplete='off' spellcheck='false'></label>")
         .Start => h.push("<button type='button' class='main' data-h='start'>Open for business</button>")
-        .Continue => h.push("<button type='button' data-h='continue'>Continue saved game</button>")
+        .Continue => h.push("<button type='button' data-h='continue'>Continue saved game</button><button type='button' class='quiet' data-h='copy' aria-live='polite'>Copy saved game</button>")
     }
 }

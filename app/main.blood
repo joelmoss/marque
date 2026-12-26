@@ -8,7 +8,7 @@ fn fault() -> str needs { Gpu } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Gpu, Win } {
+    provide { std.sys.Host, Gpu, Win, Reader } {
         let args = std.os.args()
         if Gpu.open() == 0 {
             std.sys.Stdio.eprintln("Marque needs a GPU with Metal, Direct3D 12 or Vulkan. ${fault()}")

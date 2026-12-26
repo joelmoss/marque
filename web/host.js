@@ -120,6 +120,9 @@ ui.addEventListener('click', e => {
     const bytes = stored()
     if (bytes) u8(game, SIZE).set(bytes)
     paint()
+  } else if (el.dataset.h === 'copy') {
+    // The desktop game takes this text from its menu.
+    navigator.clipboard.writeText(localStorage.getItem(SAVE) ?? '').then(() => { el.textContent = 'Copied' }, () => { el.textContent = 'Could not copy' })
   }
 })
 ui.addEventListener('change', e => {

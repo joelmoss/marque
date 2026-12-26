@@ -13,6 +13,7 @@ const OP_VOLUME: u32 = 46
 const OP_LEAVE: u32 = 47
 const OP_QUIT: u32 = 48
 const OP_MENU: u32 = 49
+const OP_PASTE: u32 = 50
 
 /// Saved games the player keeps by hand.
 const KEEPS: u64 = 3
@@ -56,6 +57,10 @@ pub fn menu_page(g: marque.Game, s: Settings, saves: Saves, told: str) -> marque
         p.close(.Row)
     }
     p.note("The game you are playing is also saved by itself after every action.")
+    p.open(.Row)
+    p.button(.Normal, OP_PASTE, 0, 0, true, "Paste a browser game")
+    p.close(.Row)
+    p.note("Playing in a browser? Choose Copy saved game on its title screen, then paste it here.")
 
     p.sub("Settings")
     p.add(.Pick { legend: "Window", name: "full", cars: false })
@@ -80,11 +85,21 @@ fn file_of(slot: Option<u64>) -> str { if slot is .Some(i) { "slot-${i + 1}.marq
 
 fn read_game(folder: str, slot: Option<u64>) -> Option<marque.Game> needs { Win, std.sys.Fs } {
     let bytes: Vec<u8> = try { std.sys.Fs.read("$folder${file_of(slot)}")? } catch { _ => return .None }
+    game_from(bytes.view_of())
+}
+
+/// A game copied out of the browser version, which keeps the same bytes as text.
+fn game_from_text(text: str) -> Option<marque.Game> needs { Win } {
+    let bytes: Vec<u8> = std.enc.base64_decode_vec(std.text.trim_end(std.text.trim_start(text)), .Standard) ?? return .None
+    game_from(bytes.view_of())
+}
+
+fn game_from(bytes: [u8]) -> Option<marque.Game> needs { Win } {
     if bytes.len() != std.mem.size_of<marque.Game>() { return .None }
     let version = bytes[0].to_u32() | (bytes[1].to_u32() << 8) | (bytes[2].to_u32() << 16) | (bytes[3].to_u32() << 24)
     if version != marque.SAVE_VERSION { return .None }
     let g = marque.Game {}
-    Win.restore(mut g, bytes.view_of())
+    Win.restore(mut g, bytes)
     .Some(g)
 }
 
