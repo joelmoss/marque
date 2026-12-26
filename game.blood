@@ -14,8 +14,10 @@ pub const MAX_FACTORY: u8 = 5
 pub const LAST_TURN: u32 = 1200
 /// Months in the red before the bank calls in the receivers.
 pub const GRACE: u8 = 6
+/// Part of the cash above the reserve that shareholders take each month.
+pub const PAYOUT: f64 = 0.05
 /// Bumped whenever `Game` changes shape, so an old save is refused instead of misread.
-pub const SAVE_VERSION: u32 = 1
+pub const SAVE_VERSION: u32 = 2
 
 /// What the player chooses on the drawing board. `tech` is a level per research field.
 @repr(C) @derive(Copy, Eq)
@@ -83,12 +85,15 @@ pub struct Ledger {
     pub adverts: f64 = 0.0
     pub research: f64 = 0.0
     pub interest: f64 = 0.0
+    pub tax: f64 = 0.0
+    /// Paid out of cash, so not a cost against profit.
+    pub dividends: f64 = 0.0
     /// Building, tooling and testing since the last turn. Negative after selling a site.
     pub invested: f64 = 0.0
 }
 
 pub fn Ledger.running(l: Ledger) -> f64 {
-    l.materials + l.wages + l.factories + l.offices + l.shipping + l.adverts + l.research + l.interest
+    l.materials + l.wages + l.factories + l.offices + l.shipping + l.adverts + l.research + l.interest + l.tax
 }
 
 pub fn Ledger.profit(l: Ledger) -> f64 { l.sales - l.running() }
@@ -127,6 +132,8 @@ pub struct Game {
     pub brand: f64 = 0.0
     pub share: f64 = 0.0
     pub earned: f64 = 0.0
+    /// Monthly running costs, averaged over about half a year.
+    pub costs: f64 = 0.0
     pub draft: Design = Design {}
     pub tech: [u8; 6] = [0, 0, 0, 0, 0, 0]
     pub staff: [u32; 6] = [0, 0, 0, 0, 0, 0]
@@ -155,6 +162,7 @@ const YEARS: [f64; 12] = [1908.0, 1914.0, 1920.0, 1930.0, 1940.0, 1950.0, 1960.0
 const PRICES: [f64; 12] = [1.0, 1.1, 2.1, 1.8, 1.6, 2.6, 3.2, 4.2, 8.7, 13.8, 18.2, 22.8]
 const PACE: [f64; 12] = [0.5, 0.8, 1.05, 1.2, 1.3, 1.5, 1.7, 1.9, 2.2, 2.6, 3.0, 3.3]
 const DEMAND: [f64; 12] = [320.0, 800.0, 2200.0, 4600.0, 5200.0, 9000.0, 12500.0, 15500.0, 17000.0, 20000.0, 23000.0, 25000.0]
+const TAX: [f64; 12] = [0.0, 0.01, 0.1, 0.12, 0.24, 0.42, 0.52, 0.48, 0.46, 0.34, 0.35, 0.35]
 
 fn curve(table: [f64; 12], y: f64) -> f64 {
     if y <= YEARS[0] { return table[0] }
@@ -173,10 +181,16 @@ pub fn index(y: f64) -> f64 { curve(PRICES, y) }
 /// Cars one assembler finishes in a month.
 pub fn pace(y: f64) -> f64 { curve(PACE, y) }
 
+/// Size of the car trade against 1908. Reaching and tooling up for a bigger one costs more.
+fn trade(y: f64) -> f64 { curve(DEMAND, y) / DEMAND[0] }
+
+/// Share of profit the government takes.
+pub fn tax_rate(y: f64) -> f64 { curve(TAX, y) }
+
 /// Pay outgrows prices as the century goes on.
 pub fn salary(y: f64) -> f64 { 72.0 * index(y) * (1.0 + (y - 1908.0) * 0.011) }
 
-pub fn scientist(y: f64) -> f64 { salary(y) * 2.1 }
+pub fn scientist(y: f64) -> f64 { salary(y) * 2.1 * std.f64.sqrt(trade(y)) }
 
 /// The technology level the public takes for granted.
 pub fn frontier(y: f64) -> f64 { (y - 1908.0) * 0.07 }
@@ -194,7 +208,7 @@ pub fn site_price(level: u8, y: f64) -> f64 { SITE[level] * index(y) }
 pub fn upkeep(level: u8, y: f64) -> f64 { UPKEEP[level] * index(y) }
 
 /// One notch of monthly advertising in any medium.
-pub fn advert_price(y: f64) -> f64 { 700.0 * index(y) * std.f64.sqrt(curve(DEMAND, y) / DEMAND[0]) }
+pub fn advert_price(y: f64) -> f64 { 700.0 * index(y) * trade(y) }
 
 /// newspapers, billboards, magazines, radio, television
 pub fn reach_of(medium: u64, y: f64) -> f64 {
@@ -313,12 +327,12 @@ pub fn material(d: Design, y: f64) -> f64 {
 /// Hours on the line compared with a plain sedan.
 pub fn labour(d: Design, y: f64) -> f64 { salary(y) / pace(y) * KIND_COST[d.kind] }
 
-pub fn usual_price(kind: u8, y: f64) -> f64 { (720.0 + 78.0 * frontier(y)) * KIND_COST[kind] * index(y) }
+pub fn usual_price(kind: u8, y: f64) -> f64 { (720.0 + 45.0 * frontier(y)) * KIND_COST[kind] * index(y) }
 
 pub fn tooling(d: Design, y: f64) -> f64 {
     let levels: u64 = 0
     for i in 0..FIELDS { levels += d.tech[i].to_u64() }
-    (3500.0 + 450.0 * levels.to_f64()) * index(y) * (1.0 + frontier(y) * 1.5) * KIND_COST[d.kind]
+    (3500.0 + 450.0 * levels.to_f64()) * index(y) * trade(y) * KIND_COST[d.kind]
 }
 
 pub fn test_price(y: f64) -> f64 { 900.0 * index(y) * (1.0 + frontier(y)) }
@@ -603,8 +617,12 @@ pub fn end_month(mut g: Game) {
     compete(mut g, y)
     trouble(mut g, mut book, y)
 
+    book.tax = tax_due(g, book.profit(), y)
     let profit = book.profit()
     g.cash += profit
+    g.costs += (book.running() - g.costs) / 6.0
+    book.dividends = std.f64.max(g.cash - reserve(g, y), 0.0) * PAYOUT
+    g.cash -= book.dividends
     g.earned += profit
     for i in 1..g.history.len() { g.history[i - 1] = g.history[i] }
     g.history[23] = profit
@@ -624,6 +642,17 @@ pub fn end_month(mut g: Game) {
     }
     if g.turn >= LAST_TURN && g.phase == 1 { g.phase = 3 }
 }
+
+/// Losses in the past year are set against this month's profit.
+fn tax_due(g: Game, profit: f64, y: f64) -> f64 {
+    let yearly = profit
+    for i in 13..24u64 { yearly += g.history[i] }
+    std.f64.max(std.f64.min(profit, yearly), 0.0) * tax_rate(y)
+}
+
+/// Cash the shareholders leave alone: three months' usual costs and a sum to build with. One quiet
+/// month, such as a strike or a change of model, barely moves it.
+pub fn reserve(g: Game, y: f64) -> f64 { g.costs * 3.0 + 60000.0 * index(y) }
 
 fn produce(mut g: Game, mut book: Ledger, y: f64) {
     for m in 0..SLOTS { g.models[m].made = 0.0 }

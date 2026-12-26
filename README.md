@@ -57,7 +57,6 @@ blood test        # bots play the game to check it can be won and lost
 - More than one line per factory.
 - Rivals run on simpler books than yours: they cannot go bankrupt.
 - Sound, and more than one player.
-- Late in the century money stops being tight.
 
 ## Credits
 

@@ -81,6 +81,39 @@ test "a well run company grows through wars and the Depression" {
     assert play(7, 2, LAST_TURN, manager).phase == 3
 }
 
+test "money stays tight to the end of the century" {
+    let g = new_game(7, 1)
+    let year = 0.0
+    while g.turn < LAST_TURN && g.phase == 1 {
+        manager(mut g)
+        end_month(mut g)
+        year += g.last.running()
+        if g.turn % 12 == 0 {
+            // By 1948 the trade has settled after the war.
+            if g.turn > 480 { assert g.cash < year }
+            year = 0.0
+        }
+    }
+    assert g.phase == 3
+}
+
+test "a rich company that stops trying goes under" {
+    let g = play(7, 1, 960, manager)
+    assert g.phase == 1
+    while g.turn < LAST_TURN && g.phase == 1 { end_month(mut g) }
+    assert g.phase == 2
+}
+
+test "losses in the past year are set against tax" {
+    let y = 1960.0
+    let g = new_game(3, 1)
+    assert tax_due(g, 1000.0, y) == 1000.0 * tax_rate(y)
+    g.history[20] = -400.0
+    assert tax_due(g, 1000.0, y) == 600.0 * tax_rate(y)
+    g.history[20] = -4000.0
+    assert tax_due(g, 1000.0, y) == 0.0 && tax_due(g, -50.0, y) == 0.0
+}
+
 test "doing nothing ends in receivership" {
     let g = play(7, 1, LAST_TURN, idler)
     assert g.phase == 2 && g.turn > 12 && g.turn < 60
