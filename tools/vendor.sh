@@ -55,7 +55,14 @@ case "$(uname -s)-$(uname -m)" in
     esac
     cp "$work/wgpu/lib/libwgpu_native.a" "$into/lib/"
     # AccessKit has no build for 64-bit ARM. Without its header, reader.c does nothing there.
-    if [ "$(uname -m)" = x86_64 ]; then cp "$access/lib/linux/x86_64/static/libaccesskit.a" "$into/lib/"; else ar rcs "$into/lib/libaccesskit.a"; fi
+    if [ "$(uname -m)" = x86_64 ]; then
+      # Both it and wgpu-native carry Rust's runtime, so keep all but its own functions to itself.
+      ld -r --whole-archive "$access/lib/linux/x86_64/static/libaccesskit.a" -o "$work/accesskit.o"
+      objcopy --wildcard --keep-global-symbol='accesskit_*' "$work/accesskit.o"
+      ar rcs "$into/lib/libaccesskit.a" "$work/accesskit.o"
+    else
+      ar rcs "$into/lib/libaccesskit.a"
+    fi
     sdl "SDL3-$SDL.tar.gz" 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
     tar -xzf "$work/SDL3-$SDL.tar.gz" -C "$work"
     cmake -S "$work/SDL3-$SDL" -B "$work/sdl" -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$work/out" -DCMAKE_INSTALL_LIBDIR=lib

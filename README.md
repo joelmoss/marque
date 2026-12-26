@@ -15,7 +15,7 @@ On the desktop:
 tools/desktop.sh         # makes dist/Marque.app, or the folder dist/Marque on Linux and Windows
 ```
 
-You need Blood 0.0.23. The first build downloads SDL3 and wgpu-native, and checks them. Linux also needs CMake, Clang and
+You need Blood 0.0.23. The first build downloads SDL3, wgpu-native and AccessKit, and checks them. Linux also needs CMake, Clang and
 the X11 and Wayland development packages that `.github/workflows/desktop.yml` lists. The Windows build has not been tried yet.
 
 In a browser:
@@ -42,14 +42,15 @@ newspaper advertising, then end the month. The works screen lists these steps.
 
 A gamepad works too: the left and right shoulder buttons change department, the top button ends the month and Start opens the menu.
 
-*Run months* keeps going until something needs you. The game saves itself after every action.
+*Run months* keeps going until something needs you. The game saves itself after every action. To carry on a browser game
+on the desktop, choose *Copy saved game* on the browser's title screen and *Paste a browser game* in the desktop menu.
 
 ## How it fits together
 
 The rules, the rivals, the geometry, the cameras and what every screen says are one Blood package that both versions share.
 
-- **Desktop:** Blood draws everything, through WebGPU, in a window from SDL3. Two small C files flatten those libraries' calls,
-  because Blood cannot build their nested structures.
+- **Desktop:** Blood draws everything, through WebGPU, in a window from SDL3, and describes it to screen readers through
+  AccessKit. Three small C files flatten those libraries' calls, because Blood cannot build their nested structures.
 - **Browser:** Blood compiles to one WebAssembly file with no imports. JavaScript only does what a browser will not let
   WebAssembly do: draw with WebGL and handle events.
 
@@ -67,12 +68,13 @@ The rules, the rivals, the geometry, the cameras and what every screen says are 
 | `app/render.blood`, `app/shaders.blood` | The desktop picture |
 | `app/desk.blood`, `app/ink.blood`, `app/font.blood` | The desktop interface: layout and input, shapes, and text |
 | `app/play.blood`, `app/menu.blood`, `app/sound.blood` | The window's loop, saves and settings, and sounds |
+| `app/reader.blood` | What a screen reader hears |
 
 The whole game is one flat struct, so a save is a copy of its bytes. Raise `SAVE_VERSION` when `Game` changes shape.
 
 ```sh
 blood test game_tests.blood   # bots play the game to check it can be won and lost
-tools/desktop.sh test         # checks the desktop layout, keys and saves
+tools/desktop.sh test         # checks the desktop layout, keys, saves and speech
 ```
 
 `marque --shot out.png` draws a still without opening a window. `app/shot.blood` lists its options.
@@ -86,10 +88,10 @@ tools/desktop.sh test         # checks the desktop layout, keys and saves
 - More than one line per factory.
 - Rivals run on simpler books than yours: they can go bankrupt, but they pay no tax and never borrow.
 - Music, and more than one player.
-- Screen reader support on the desktop. The browser version has it.
+- Screen reader support on 64-bit ARM Linux, which AccessKit has no build for.
 
 ## Credits
 
 [Overpass](https://github.com/RedHatOfficial/Overpass) typeface, SIL Open Font License 1.1. Map data from
-[Natural Earth](https://www.naturalearthdata.com), public domain. The desktop game uses [SDL3](https://libsdl.org) (zlib licence)
-and [wgpu-native](https://github.com/gfx-rs/wgpu-native) (MIT or Apache 2.0).
+[Natural Earth](https://www.naturalearthdata.com), public domain. The desktop game uses [SDL3](https://libsdl.org) (zlib licence),
+[wgpu-native](https://github.com/gfx-rs/wgpu-native) and [AccessKit](https://accesskit.dev) (both MIT or Apache 2.0).
