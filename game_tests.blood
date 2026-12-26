@@ -104,6 +104,18 @@ test "a rich company that stops trying goes under" {
     assert g.phase == 2
 }
 
+test "shareholders wait until 1920 for a dividend" {
+    let g = play(7, 1, 143, manager)
+    g.cash = 1.0e9
+    end_month(mut g)
+    assert g.year() == PAYOUT_FROM && g.last.dividends == 0.0
+    let told = false
+    for n in g.news { if n.code == 32 { told = true } }
+    assert told
+    end_month(mut g)
+    assert g.last.dividends > 0.0
+}
+
 test "losses in the past year are set against tax" {
     let y = 1960.0
     let g = new_game(3, 1)

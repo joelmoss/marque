@@ -16,6 +16,8 @@ pub const LAST_TURN: u32 = 1200
 pub const GRACE: u8 = 6
 /// Part of the cash above the reserve that shareholders take each month.
 pub const PAYOUT: f64 = 0.05
+/// First year of dividends. Until then the owners let a young company keep what it earns.
+pub const PAYOUT_FROM: f64 = 1920.0
 /// Bumped whenever `Game` changes shape, so an old save is refused instead of misread.
 pub const SAVE_VERSION: u32 = 2
 
@@ -450,8 +452,8 @@ pub const NEWS_DATED: u8 = 9
 pub const NEWS_LOSS: u8 = 10
 
 /// Turning points, by the first month they apply to.
-const HISTORY: [(u32, u8); 12] = [
-    (80, 20), (112, 21), (131, 22), (262, 23), (304, 24), (381, 25),
+const HISTORY: [(u32, u8); 13] = [
+    (80, 20), (112, 21), (131, 22), (144, 32), (262, 23), (304, 24), (381, 25),
     (410, 26), (453, 27), (467, 28), (790, 29), (856, 30), (876, 31),
 ]
 
@@ -621,7 +623,7 @@ pub fn end_month(mut g: Game) {
     let profit = book.profit()
     g.cash += profit
     g.costs += (book.running() - g.costs) / 6.0
-    book.dividends = std.f64.max(g.cash - reserve(g, y), 0.0) * PAYOUT
+    if y >= PAYOUT_FROM { book.dividends = std.f64.max(g.cash - reserve(g, y), 0.0) * PAYOUT }
     g.cash -= book.dividends
     g.earned += profit
     for i in 1..g.history.len() { g.history[i - 1] = g.history[i] }

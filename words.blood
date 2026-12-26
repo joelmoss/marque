@@ -102,6 +102,7 @@ pub fn news_text(g: Game, n: News) -> str {
         28 => "Five years of savings meet a shortage of cars. Demand is booming."
         29 => "Oil embargo. Drivers want economy above everything."
         30 => "A second oil shock. Thrifty cars sell again."
+        32 => "Shareholders want a return. From this month they take a share of your spare cash."
         _ => "Fuel prices ease and demand recovers."
     }
 }

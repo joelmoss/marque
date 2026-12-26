@@ -405,8 +405,11 @@ fn office_panel(mut h: str, g: Game) {
     button(mut h, "", OP_LOAN, 1, 0, g.loan < credit_limit(g) - 0.5, "Borrow ${money(std.f64.min(step, std.f64.max(credit_limit(g) - g.loan, 0.0)))}")
     button(mut h, "", OP_LOAN, -1, 0, g.loan > 0.5 && g.cash > 0.0, if g.loan > 0.5 { "Repay ${money(std.f64.min(step, g.loan))}" } else { "Nothing to repay" })
     h.push("</div>")
-    if g.turn > 0 {
-        h.push("<h2>Shareholders</h2><dl class='facts'>")
+    h.push("<h2>Shareholders</h2>")
+    if y < PAYOUT_FROM {
+        h.push("<p class='note'>They will leave all your cash in the company until ${PAYOUT_FROM.to_i64()}. After that, they expect dividends.</p>")
+    } else {
+        h.push("<dl class='facts'>")
         fact(mut h, "Cash they leave you", money(reserve(g, year_at(g.turn - 1))))
         fact(mut h, "Last dividend", money(g.last.dividends))
         h.push("</dl><p class='note'>Each month they take ${percent(PAYOUT)} of any cash above that. Spend it on the company first, or lose it.</p>")
