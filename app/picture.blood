@@ -1,0 +1,121 @@
+/// The moving picture behind the interface: the camera, the fades, and when to rebuild the scene.
+namespace marque.app
+
+/// Part of the window, in points.
+@derive(Copy)
+pub struct Area { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+/// The parts of a scene, as (first, count) pairs.
+const PARTS: u64 = 16
+
+pub struct Picture {
+    parts: [u32; 16] = [0; 16]
+    numbers: Vec<f32>
+    /// The scene the geometry is for, once there is one.
+    key: Option<u32> = .None
+    scene: Option<u8> = .None
+    /// Where the camera is on its way to its resting place, in the order of `marque.rest_camera`.
+    camera: [f32; 7] = [0.0; 7]
+    rest: [f32; 7] = [0.0; 7]
+    yaw: f32 = 0.0
+    pitch: f32 = 0.0
+    zoom: f32 = 1.0
+    clock: f32 = 0.0
+    fade: f32 = 0.0
+    lands: [[f32; 3]; 8] = [[0.0; 3]; 8]
+}
+
+pub fn Picture.new() -> Picture { Picture { numbers: Vec.with_capacity(2048) } }
+
+/// Turns the picture by a drag, in points.
+pub fn Picture.drag(mut p: Picture, dx: f32, dy: f32) {
+    p.yaw -= dx * 0.006
+    p.pitch = std.f32.clamp(p.pitch + dy * 0.004, -0.35, 0.9)
+}
+
+/// Moves nearer for amounts below zero.
+pub fn Picture.closer(mut p: Picture, by: f32) { p.zoom = std.f32.clamp(p.zoom * std.f32.exp(by), 0.55, 1.7) }
+
+/// How far to go towards somewhere in `dt` seconds.
+fn ease(dt: f32, rate: f32, still: bool) -> f32 { if still { 1.0 } else { 1.0 - std.f32.exp(0.0 - dt * rate) } }
+
+/// Moves on by `dt` seconds. The window is in points, and `stage` is the part no panel covers.
+pub fn Picture.advance(mut p: Picture, g: marque.Game, mut r: Renderer, dt: f32, w: f32, h: f32, stage: Area, still: bool) needs { Gpu } {
+    let scene = marque.scene_of(g)
+    let key = marque.scene_key(g)
+    if p.key != .Some(key) {
+        let m = marque.Mesh.new()
+        let made = marque.Parts { list: [] }
+        marque.build_scene(g, mut m, mut made)
+        r.upload(m.data.view_of())
+        p.parts = [0; 16]
+        for i in 0..std.num.min(made.list.len(), PARTS) { p.parts[i] = made.list[i] }
+        p.key = .Some(key)
+    }
+    if !still { p.clock += dt }
+
+    let rest = marque.rest_camera(g)
+    let moved = p.scene != .Some(scene)
+    let away = moved
+    for i in 0..7u64 { if std.f32.abs(rest[i] - p.rest[i]) > 0.05 { away = true } }
+    if away {
+        p.yaw = 0.0
+        p.pitch = 0.0
+        p.zoom = 1.0
+    }
+    p.rest = rest
+    if moved {
+        p.scene = .Some(scene)
+        p.camera = rest
+        p.fade = 0.0
+        // Arrive with a short swing rather than a cut.
+        p.camera[3] += 0.22
+        p.camera[5] *= 1.12
+    }
+    p.fade = if still { 1.0 } else { std.f32.min(p.fade + dt * 3.0, 1.0) }
+    let k = ease(dt, 3.6, still)
+    for i in 0..7u64 { p.camera[i] += (rest[i] - p.camera[i]) * k }
+    let lift = ease(dt, 7.0, still)
+    for l in 0..8u64 {
+        let share = g.lands[l].share.to_f32()
+        let chosen: f32 = if g.land.to_u64() == l { 1.0 } else { 0.0 }
+        let to = [0.12 + share * 1.6 + chosen * 0.75, share, chosen]
+        for i in 0..3u64 { p.lands[l][i] += (to[i] - p.lands[l][i]) * lift }
+    }
+
+    let far = scene == marque.CAMPUS || scene == marque.MAP
+    let c = p.camera
+    let view = marque.View {
+        time: p.clock
+        aspect: w / h
+        stage: stage.w / stage.h * 0.9
+        shift_x: (stage.x + stage.w / 2.0) / w * 2.0 - 1.0
+        shift_y: 1.0 - (stage.y + stage.h / 2.0) / h * 2.0
+        yaw: c[3] + p.yaw * (if scene == marque.MAP { 0.3 } else { 1.0 })
+        pitch: std.f32.clamp(c[4] + p.pitch, if far { 0.12 } else { 0.02 }, 1.45)
+        dist: c[5] * p.zoom * h / stage.h
+        fov: c[6]
+        target: marque.v3(c[0], c[1], c[2])
+    }
+    marque.frame(g, view, p.parts, mut p.numbers)
+}
+
+/// Labels in the picture, and where label `i` points as a fraction of the window.
+pub fn Picture.pins(p: Picture) -> u64 { p.numbers[41].to_u64() }
+pub fn Picture.pin(p: Picture, i: u64) -> (f32, f32) {
+    let at = marque.HEAD + p.numbers[40].to_u64() * DRAW_LEN + i * 4
+    (p.numbers[at], p.numbers[at + 1])
+}
+
+pub fn Picture.draw(p: Picture, g: marque.Game, mut r: Renderer, output: u64, w: u32, h: u32) needs { Gpu } {
+    let hex = marque.PAINT_HEX[g.livery]
+    let look = Look {
+        scene: marque.scene_of(g)
+        time: p.clock
+        fade: p.fade
+        lands: p.lands
+        livery: [((hex >> 16) & 255).to_f32() / 255.0, ((hex >> 8) & 255).to_f32() / 255.0, (hex & 255).to_f32() / 255.0]
+        finish: marque.shown(g).finish
+    }
+    r.draw(output, w, h, p.numbers.view_of(), look)
+}

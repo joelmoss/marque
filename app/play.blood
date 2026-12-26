@@ -1,0 +1,85 @@
+/// The game in its window: the loop that turns events into actions and draws what follows.
+namespace marque.app
+
+const LEAST_W: u32 = 760
+const LEAST_H: u32 = 560
+
+/// How long a frame may count for, so a pause does not throw the camera.
+const LONGEST: f32 = 0.1
+
+/// Plays until the window closes. `hidden` keeps the window off the screen, and `frames` above 0
+/// stops after that many, so the whole path to the display can be checked by a script.
+pub fn play(hidden: bool, frames: u64) -> u8 needs { Gpu, Win, std.sys.Stdio } {
+    if Win.open("Marque", 1440, 900, LEAST_W, LEAST_H, if hidden { 1 } else { 0 }) == 0 {
+        let said: [u8; 512] = [0; 512]
+        let n = Win.fault(mut said)
+        std.sys.Stdio.eprintln("Marque could not open a window. ${std.text.from_utf8_slice(said[..n]) ?? ""}")
+        return 1
+    }
+    let native: [u64; 2] = [0; 2]
+    let kind = Win.native(mut native)
+    let format = Gpu.surface(kind, native[0], native[1])
+    if format == 0 {
+        std.sys.Stdio.eprintln("Marque could not draw in its window. ${fault()}")
+        Win.close()
+        return 1
+    }
+
+    let g = marque.Game {}
+    let r = Renderer.new(format)
+    let p = Picture.new()
+    let size = Size {}
+    let shown = Size {}
+    let last = std.perf.now_ns()
+    let drawn: u64 = 0
+    let missed: u64 = 0
+    let dragging = false
+    let open = true
+    while open {
+        let e = Event {}
+        while Win.next(0, mut e) != 0 {
+            match e.kind {
+                1 => open = false
+                3 => if dragging { p.drag(e.dx, e.dy) }
+                4 => dragging = true
+                5 => dragging = false
+                6 => p.closer(0.0 - e.dy * 0.05)
+                9 => dragging = false
+                _ => {}
+            }
+        }
+        Win.size(mut size)
+        if size.px_w != shown.px_w || size.px_h != shown.px_h {
+            if size.px_w > 0 && size.px_h > 0 { Gpu.fit(size.px_w, size.px_h) }
+            shown = size
+        }
+        let now = std.perf.now_ns()
+        let dt = std.f32.min((now - last).to_f32() / 1.0e9, LONGEST)
+        last = now
+
+        let to = if size.px_w > 0 && size.px_h > 0 { Gpu.acquire() } else { 0 }
+        if to == 0 {
+            // Covered or minimised: wait for something to happen rather than spin.
+            missed += 1
+            if frames > 0 && missed > 200 { break }
+            let _ = Win.next(50, mut e)
+            if e.kind == EV_QUIT { open = false }
+            continue
+        }
+        let w = size.w.to_f32()
+        let h = size.h.to_f32()
+        p.advance(g, mut r, dt, w, h, Area { x: 0.0, y: 0.0, w: w, h: h }, false)
+        p.draw(g, mut r, to, size.px_w, size.px_h)
+        Gpu.present()
+        drawn += 1
+        if frames > 0 && drawn >= frames { open = false }
+    }
+    let wrong = fault()
+    Win.close()
+    if frames > 0 { std.sys.Stdio.eprintln("drew $drawn frames at ${shown.px_w}x${shown.px_h}, missed $missed") }
+    if wrong != "" {
+        std.sys.Stdio.eprintln(wrong)
+        return 1
+    }
+    if frames > 0 && drawn < frames { 1 } else { 0 }
+}

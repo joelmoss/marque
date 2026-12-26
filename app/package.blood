@@ -1,0 +1,22 @@
+/// The desktop game: window, picture, interface, saves and sound, over the rules in `marque`.
+/// `tools/vendor.sh` puts the C libraries in `vendor/` first.
+Package {
+    name: "marque.app"
+    entry: "marque.app.main"
+    deps: [Dep { name: "marque" }, Dep { name: "image", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["mq_gpu_*", "mq_win_*"]
+        common: Link {
+            c_sources: ["gpu.c", "window.c"]
+            include_dirs: ["vendor/include"]
+            c_flags: ["-std=c17"]
+            libs: ["wgpu_native", "SDL3"]
+            ld_flags: ["-Lvendor/lib"]
+        }
+        macos: Link {
+            frameworks: ["Foundation", "Metal", "QuartzCore", "CoreGraphics", "IOKit", "IOSurface"]
+            ld_flags: ["-Wl,-rpath,@loader_path/lib"]
+        }
+        linux: Link { libs: ["m", "dl"], ld_flags: ["-pthread"] }
+    }
+}

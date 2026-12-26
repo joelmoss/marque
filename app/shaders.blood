@@ -1,0 +1,356 @@
+/// Every shader, in WGSL. Blood cannot embed files, and one program is easier to ship than two.
+namespace marque.app
+
+pub const SCENE_WGSL: str = r#"// Lighting is analytic: each place has a small sky function that both lights surfaces and shows up
+// in reflections, so there are no textures to load.
+diagnostic(off, derivative_uniformity);
+
+struct Frame {
+  vp: mat4x4f,
+  light: mat4x4f,
+  inverse: mat4x4f,
+  eye: vec3f, mirror: f32,
+  sun: vec3f, time: f32,
+  livery: vec3f, finish: f32,
+  foot: vec3f, scene: f32,
+  view: vec2f, fade: f32, spare: f32,
+  lands: array<vec4f, 8>,
+}
+@group(0) @binding(0) var<uniform> u: Frame;
+@group(1) @binding(0) var shadow_map: texture_depth_2d;
+@group(1) @binding(1) var shadow_sampler: sampler_comparison;
+@group(1) @binding(2) var mirror_map: texture_2d<f32>;
+@group(1) @binding(3) var smooth_sampler: sampler;
+
+const WORKS = 0; const STUDIO = 1; const ROAD = 2; const MAP = 3;
+
+struct Vertex {
+  @location(0) p: vec3f, @location(1) n: vec3f, @location(2) m: vec2f,
+  @location(3) m0: vec4f, @location(4) m1: vec4f, @location(5) m2: vec4f, @location(6) m3: vec4f,
+  @location(7) paint: vec4f,
+}
+struct Point {
+  @builtin(position) at: vec4f,
+  @location(0) p: vec3f, @location(1) n: vec3f, @location(2) aux: f32,
+  @location(3) @interpolate(flat) mat: i32, @location(4) @interpolate(flat) tile: i32,
+  @location(5) @interpolate(flat) land: vec3f, @location(6) @interpolate(flat) paint: vec3f,
+}
+
+// Blood's matrices put depth between -1 and 1. The GPU wants 0 to 1.
+fn half_depth(c: vec4f) -> vec4f { return vec4f(c.xy, (c.z + c.w) * .5, c.w); }
+
+@vertex fn mesh_vs(v: Vertex) -> Point {
+  var o: Point;
+  var p = v.p;
+  o.mat = i32(v.m.x + .5); o.aux = v.m.y; o.land = vec3f(0); o.tile = 0; o.paint = v.paint.rgb;
+  if (u.scene == MAP && o.mat != 19) {
+    o.tile = i32(v.m.y + .5); o.land = u.lands[o.tile].xyz;
+    if (p.y > -1.) { p.y += o.land.x; }
+  }
+  if (o.mat == 21) {
+    let t = fract(v.m.y + u.time * .035); o.aux = t;
+    p += vec3f(t * t * 20. + t * 4., t * 17., -t * 5.) + v.n * (.7 + t * 4.6) * (1. + .22 * sin(v.m.y * 40. + v.n.y * 3.));
+  }
+  let model = mat4x4f(v.m0, v.m1, v.m2, v.m3);
+  let w = model * vec4f(p, 1.);
+  o.p = w.xyz; o.n = (model * vec4f(v.n, 0.)).xyz;
+  o.at = half_depth(u.vp * vec4f(w.x, w.y * u.mirror, w.z, 1.));
+  return o;
+}
+
+@fragment fn shadow_fs(i: Point) {
+  if (i.mat == 21 || i.mat == 11 || i.mat == 12 || i.mat == 25) { discard; }
+}
+
+const PI = 3.14159265;
+const HAZE0 = vec3f(.86, .75, .60);
+const HAZE2 = vec3f(.76, .83, .87);
+const COVE = vec3f(.150, .196, .176);
+
+fn h21(q: vec2f) -> f32 { var p = fract(q * vec2f(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+fn noise(p: vec2f) -> f32 {
+  let i = floor(p); var f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(h21(i), h21(i + vec2f(1, 0)), f.x), mix(h21(i + vec2f(0, 1)), h21(i + vec2f(1, 1)), f.x), f.y);
+}
+fn fbm(p: vec2f) -> f32 { return noise(p) * .5 + noise(p * 2.1 + 3.) * .25 + noise(p * 4.3 + 7.) * .125 + noise(p * 8.7 + 1.) * .0625; }
+fn step_down(d: f32, e: f32) -> f32 { return 1. - smoothstep(-e, e, d); }
+fn lin(c: vec3f) -> vec3f { return pow(c, vec3f(2.2)); }
+
+// Radiance arriving from a direction. r blurs it for rough surfaces.
+fn sky(d: vec3f, r: f32) -> vec3f {
+  if (u.scene == STUDIO) {
+    let wall = mix(COVE, vec3f(.030, .044, .041), smoothstep(-.02, .62, d.y));
+    let ground = vec3f(.19, .24, .215);
+    var c = mix(ground, wall, smoothstep(-.03 - r * .5, .03 + r * .5, d.y));
+    let e = .12 + r * 1.6;
+    if (d.y > .02) {
+      let q = d.xz / d.y * 3.4;
+      c += vec3f(1., .985, .95) * 5.2 * step_down(abs(q.x) - 3.4, e) * step_down(abs(q.y) - .95, e) / (1. + r * 2.2);
+      c += vec3f(.9, .96, 1.) * 2.1 * step_down(abs(q.x) - 4.4, e) * step_down(abs(abs(q.y) - 3.6) - .35, e) / (1. + r * 2.);
+    }
+    let s = d.xy / max(abs(d.z), .001) * 5.;
+    c += vec3f(1., .97, .92) * 1.5 * step_down(abs(s.x + 1.) - 3.6, e) * step_down(abs(s.y - 1.55) - .34, e * .6) / (1. + r * 2.);
+    return c;
+  }
+  let up = max(d.y, 0.);
+  var hor = vec3f(.62, .72, .74); var zen = vec3f(.20, .34, .42); var low = vec3f(.10, .17, .18);
+  if (u.scene == WORKS) { hor = HAZE0; zen = vec3f(.26, .43, .62); low = vec3f(.20, .21, .15); }
+  if (u.scene == ROAD) { hor = HAZE2; zen = vec3f(.16, .36, .66); low = vec3f(.17, .18, .17); }
+  var c = mix(hor, zen, 1. - exp(-up * 4.2));
+  if (u.scene == ROAD && d.y > 0.) {
+    let q = d.xz / (d.y + .12); let k = smoothstep(.42, .75, fbm(q * .9 + u.time * .006));
+    c = mix(c, vec3f(1.02), k * .75 * smoothstep(.0, .18, d.y) * (1. - r));
+  }
+  if (u.scene == WORKS && d.y > 0.) {
+    let q = d.xz / (d.y + .2);
+    c = mix(c, vec3f(1., .90, .78), smoothstep(.40, .8, fbm(q * .8)) * .45 * smoothstep(0., .2, d.y) * (1. - r));
+  }
+  let g = max(dot(d, u.sun), 0.); c += vec3f(1., .78, .5) * (pow(g, 8.) * .22 + pow(g, 90.) * .6);
+  return mix(low, c, smoothstep(-.03 - r * .6, r * .6 + .00001, d.y));
+}
+
+fn ambient(n: vec3f) -> vec3f {
+  if (u.scene == STUDIO) { return mix(vec3f(.16, .195, .178), vec3f(.62, .64, .62), n.y * .5 + .5) + vec3f(.10) * abs(n.z); }
+  var a = vec3f(.52, .58, .60); var b = vec3f(.20, .24, .24);
+  if (u.scene == WORKS) { a = vec3f(.44, .52, .62); b = vec3f(.20, .18, .13); }
+  if (u.scene == ROAD) { a = vec3f(.50, .58, .68); b = vec3f(.17, .17, .15); }
+  return mix(b, a, n.y * .5 + .5);
+}
+
+fn shade(p: vec3f, n: vec3f, pixel: vec2f) -> f32 {
+  var push = .012;
+  if (u.scene == WORKS) { push = .22; } else if (u.scene == MAP) { push = .12; }
+  let l = u.light * vec4f(p + n * push, 1.); let q = l.xyz * .5 + .5;
+  if (any(q < vec3f(0)) || any(q > vec3f(1))) { return 1.; }
+  let wide = select(1.35, 5.2, u.scene == STUDIO);
+  let a = h21(pixel) * 6.283; let m = mat2x2f(cos(a), sin(a), -sin(a), cos(a));
+  // The spread was tuned on a 2048 map, and is a distance, so it does not follow the map's size.
+  let px = vec2f(1. / 2048.) * wide;
+  var s = 0.;
+  for (var i = 0; i < 12; i++) {
+    let t = (f32(i) + .5) / 12.; let b = f32(i) * 2.39996;
+    let uv = q.xy + m * vec2f(cos(b), sin(b)) * sqrt(t) * px * 1.6;
+    s += textureSampleCompareLevel(shadow_map, shadow_sampler, vec2f(uv.x, 1. - uv.y), q.z - .0008);
+  }
+  return s / 12.;
+}
+fn ggx(n: vec3f, h: vec3f, r: f32) -> f32 { let a = r * r * r * r; var d = dot(n, h); d = d * d * (a - 1.) + 1.; return a / (PI * d * d); }
+
+// Contact shadow of the car on the ground, from its footprint.
+fn under(p: vec2f) -> f32 {
+  let c = vec2f((u.foot.x + u.foot.y) * .5, 0.); let h = vec2f((u.foot.x - u.foot.y) * .5 - .25, u.foot.z - .12);
+  let q = abs(p - c) - h; let d = length(max(q, vec2f(0))) + min(max(q.x, q.y), 0.);
+  return 1. - .86 * exp(-pow(max(d + .12, 0.) * 2.4, 1.15));
+}
+
+fn tint(tile: i32) -> vec3f {
+  switch tile {
+    case 0 { return vec3f(.235, .330, .170); }
+    case 1 { return vec3f(.330, .345, .175); }
+    case 2 { return vec3f(.200, .330, .215); }
+    case 3 { return vec3f(.365, .330, .190); }
+    case 4 { return vec3f(.255, .325, .225); }
+    case 5 { return vec3f(.400, .330, .165); }
+    case 6 { return vec3f(.275, .350, .160); }
+    default { return vec3f(.345, .315, .215); }
+  }
+}
+
+@fragment fn mesh_fs(i: Point) -> @location(0) vec4f {
+  let p = i.p; let pixel = i.at.xy;
+  let V = normalize(u.eye - p); var N = normalize(i.n); if (dot(N, V) < 0.) { N = -N; }
+  let dist = length(u.eye - p);
+  var base = vec3f(.5); var glow = vec3f(0);
+  var metal = 0.; var rough = .6; var coat = 0.; var haze = .02; var ao = 1.; var spec = 1.;
+  let m = i.mat;
+  let along = select(p.x, p.z, abs(N.x) > abs(N.z));
+  switch m {
+    case 0 {
+      base = lin(i.paint); rough = .42; coat = 1.; let face = max(dot(N, V), 0.);
+      if (u.finish == 0) { // varnish: brush marks and a soft, uneven shine
+        base *= .86 + .2 * noise(vec2f(p.x * 2.2 + p.z * 2., p.y * 70. + p.z * 24.)); rough = .6; coat = .4; haze = .45;
+      } else if (u.finish == 2) { // flakes lie flat, so the colour is brightest seen square on
+        base = (base + .018) * mix(.62, 1.5, face * face); metal = .6; rough = .36;
+        if (u.scene == STUDIO) {
+          let q = p * 300.; let seen = clamp(1.4 - length(fwidth(q)) * .55, 0., 1.); let c = floor(q);
+          base *= 1. + seen * (h21(c.xy + c.z * 7.3) - .45) * 1.3;
+        }
+      } else if (u.finish == 3) { // pearl: a second colour at the edges
+        let edge = mix(mix(base, base.brg, .2), vec3f(.62, .60, .72), .16);
+        base = mix(edge, base * 1.1 + .01, smoothstep(.05, .6, face)); metal = .25; rough = .3;
+      } else if (u.finish == 4) { rough = .62; coat = 0.; spec = .8; }
+    }
+    case 1 { base = vec3f(.86, .87, .88); metal = 1.; rough = .07; }
+    case 2 { base = vec3f(.012, .016, .017); rough = .05; coat = 1.; if (u.scene == WORKS) { base = vec3f(.05, .09, .10); } }
+    case 3 { base = vec3f(.018); rough = .82; spec = .5; }
+    case 4 { base = vec3f(.012); rough = .7; spec = .5; }
+    case 5 { base = vec3f(.93, .66, .26); metal = 1.; rough = .16; }
+    case 6 { base = vec3f(.17, .065, .03); rough = .5; }
+    case 7 {
+      let rib = .5 + .5 * sin(along * 260.); base = mix(vec3f(.16, .17, .17), vec3f(.78, .80, .79), rib * .55 + .2);
+      rough = .14; metal = .6; coat = 1.; glow = vec3f(1., .94, .82) * select(.07, .42, u.scene == ROAD);
+    }
+    case 8 { base = vec3f(.45, .012, .01); rough = .12; coat = 1.; glow = vec3f(.5, .02, .01) * .35; }
+    case 9 { base = vec3f(.82, .81, .76); rough = .7; }
+    case 10 { let g = noise(vec2f(p.x * 3. + p.z * 2., p.y * 40. + p.z * 46.)); base = mix(vec3f(.30, .15, .06), vec3f(.48, .28, .12), g); rough = .5; }
+    case 23 { base = vec3f(.72, .73, .74); metal = 1.; rough = .24; }
+    case 12 { // grass
+      let a = fbm(p.xz * .045); let b = noise(p.xz * .9);
+      base = mix(vec3f(.105, .155, .045), vec3f(.205, .215, .075), a * 1.3) * (.82 + .3 * b); rough = .95; spec = .15;
+    }
+    case 13 { base = vec3f(.088, .087, .083) * (.8 + .45 * fbm(p.xz * .35)) * (.92 + .16 * noise(p.xz * 5.)); rough = .85; spec = .4; }
+    case 14 { base = vec3f(.55, .52, .46) * (.86 + .2 * fbm(p.xz * .3 + p.y * .4)); rough = .85; spec = .4; }
+    case 15 { // brick
+      var q = vec2f(along, p.y) * vec2f(1.6, 4.); let row = floor(q.y); q.x += .5 * (row - 2. * floor(row * .5));
+      let f = clamp(1.6 - fwidth(q.y) * 1.6, 0., 1.); let c = abs(fract(q) - .5);
+      let mortar = max(smoothstep(.44, .5, c.x), smoothstep(.40, .5, c.y)) * f;
+      base = mix(vec3f(.30, .105, .062) * (.72 + .6 * mix(.5, h21(floor(q)), f)) * (.8 + .35 * fbm(p.xz * .2 + p.y * .2)), vec3f(.42, .36, .30), mortar * .6);
+      rough = .9; spec = .3;
+    }
+    case 16 { base = vec3f(.105, .115, .115) * (.85 + .3 * fbm(p.xz * .5)); rough = .6; }
+    case 17 {
+      let q = vec2f(along, p.y); let cell = floor(q / vec2f(2.4, 3.5)); let lit = step(.63, h21(cell + floor(p.zx * .05)));
+      let b = abs(fract(q / vec2f(.8, 1.2)) - .5);
+      let bar = max(smoothstep(.45, .49, b.x), smoothstep(.46, .49, b.y)) * clamp(1.5 - fwidth(q.x) * 3., 0., 1.);
+      base = mix(vec3f(.03, .045, .05), vec3f(.35, .34, .3), bar); rough = .08; coat = 1. - bar;
+      glow = vec3f(1., .62, .26) * lit * .55 * (1. - bar);
+    }
+    case 18 { let a = noise(p.xz * 1.7 + p.y * 2.1); base = mix(vec3f(.055, .095, .028), vec3f(.16, .19, .055), a) * (.7 + .5 * smoothstep(1., 7., p.y)); rough = .95; spec = .15; }
+    case 22 { base = lin(u.livery); rough = .45; coat = .35; }
+    case 24 { base = vec3f(.72, .71, .66); rough = .8; }
+    case 20 { // land
+      let grain = h21(floor(p.xz * vec2f(1., 1.155) + .5)); let t = tint(i.tile);
+      let paper = mix(t, t * 1.22 + .012, grain) + vec3f(.10, .10, .06) * i.land.z;
+      base = mix(paper, lin(u.livery) * .92 + .03, clamp(pow(max(i.land.y, 0.), .75) * 1.05, 0., .94)); rough = .7; spec = .5;
+    }
+    case 19 {
+      let w = fbm(p.xz * .12 + u.time * .01); base = mix(vec3f(.018, .070, .082), vec3f(.030, .098, .106), w);
+      N = normalize(N + vec3f(noise(p.xz * 2. + u.time * .25) - .5, 0., noise(p.zx * 2. - u.time * .2) - .5) * .05); rough = .35;
+    }
+    case 21 { // smoke
+      let e = abs(dot(normalize(i.n), V)); let a = smoothstep(.05, .95, e) * (1. - i.aux) * smoothstep(0., .08, i.aux) * .42;
+      let c = mix(vec3f(.20, .19, .18), vec3f(.74, .69, .62), smoothstep(0., .6, i.aux)) * (.75 + .35 * max(dot(N, u.sun), 0.));
+      return vec4f(c * a, a);
+    }
+    case 25 {
+      let R = reflect(-V, N); let f = .05 + .95 * pow(1. - max(dot(N, V), 0.), 5.); let a = .10 + f * .8;
+      return vec4f(sky(R, .02) * f + vec3f(.03, .05, .045) * .4, a);
+    }
+    case 11 {
+      if (u.scene == STUDIO) {
+        let far = length(p.xz * vec2f(.8, 1.)); var c = mix(vec3f(.30, .365, .33), COVE, smoothstep(1., 8.5, far));
+        c *= mix(.55, 1., shade(p, N, pixel)) * mix(.05, 1., under(p.xz));
+        let uv = pixel / u.view; let f = pow(1. - max(V.y, 0.), 3.5);
+        // Soften the mirror image in a small disc.
+        var r = vec4f(0); let spin = h21(pixel) * 6.283; let px = 1. / u.view * u.view.y / 900.;
+        for (var k = 0; k < 12; k++) {
+          let a = f32(k) * 2.39996 + spin;
+          r += textureSampleLevel(mirror_map, smooth_sampler, uv + vec2f(cos(a), sin(a)) * sqrt((f32(k) + .5) / 12.) * px * 7., 1.);
+        }
+        r /= 12.; c = mix(c, r.rgb / max(r.a, .001), r.a * (.10 + .42 * f));
+        return vec4f(c, 1.);
+      }
+      // test road
+      let q = vec2f(p.x + u.time * 17., p.z); let az = abs(p.z);
+      var road = vec3f(.095, .094, .09) * (.82 + .4 * fbm(q * vec2f(.25, 1.4))) * (.9 + .2 * noise(q * vec2f(3., 9.)));
+      let dash = step(fract(q.x / 9.), .42) * (1. - smoothstep(.05, .07, abs(p.z - 2.1))); let edge = 1. - smoothstep(.05, .07, abs(az - 4.4));
+      road = mix(road, vec3f(.66, .64, .56), max(dash, edge) * .85);
+      let grass = mix(vec3f(.13, .17, .05), vec3f(.27, .25, .09), fbm(q * .16) * 1.3) * (.75 + .5 * noise(q * vec2f(1.5, 2.4)));
+      base = mix(road, grass, smoothstep(4.9, 5.25, az)); rough = .9; spec = .3; ao = under(p.xz);
+    }
+    default {}
+  }
+  if (m <= 10 || m == 23) {
+    let k = select(1., smoothstep(.0, .55, p.y), u.scene == STUDIO || u.scene == ROAD);
+    ao *= mix(mix(.35, .9, step(0., N.y)), 1., k);
+  }
+  if (u.scene == WORKS && (m == 14 || m == 15 || m == 17 || m == 22)) { ao *= mix(.55, 1., smoothstep(0., 4.5, p.y)); }
+  if (u.scene == MAP && m == 20) { ao *= mix(.35, 1., smoothstep(-.7, i.land.x - .02, p.y)); }
+
+  let L = u.sun; let H = normalize(L + V); let R = reflect(-V, N);
+  let nl = max(dot(N, L), 0.); let nv = max(dot(N, V), .001); let vh = max(dot(V, H), 0.);
+  var sun = vec3f(2.5, 2.35, 2.05);
+  if (u.scene == STUDIO) { sun = vec3f(1.15, 1.12, 1.05); } else if (u.scene == WORKS) { sun = vec3f(3.5, 2.75, 1.9); } else if (u.scene == ROAD) { sun = vec3f(3.3, 3.05, 2.7); }
+  var sh = 0.; if (nl > 0.) { sh = shade(p, N, pixel); }
+  let f0 = mix(vec3f(.04) * spec, base, metal);
+  let F = f0 + (max(vec3f(1. - rough), f0) - f0) * pow(1. - nv, 5.);
+  let Fs = f0 + (1. - f0) * pow(1. - vh, 5.);
+  var c = base * (1. - metal) * (sun * nl * sh / PI * 1.35 + ambient(N) * ao);
+  c += sun * nl * sh * Fs * min(ggx(N, H, max(rough, .12)), 24.) * .25;
+  c += sky(R, rough) * F * mix(ao, 1., metal * .4) * select(spec, 1., metal > 0.);
+  if (coat > 0.) {
+    let fc = .04 + .96 * pow(1. - nv, 5.); c = c * (1. - fc * coat) + sky(R, haze) * fc * coat * mix(ao, 1., .3);
+    c += sun * nl * sh * min(ggx(N, H, .08 + haze), 40.) * .05 * coat;
+  }
+  c += glow;
+  if (u.scene == WORKS) {
+    var f = 1. - exp(-pow(max(dist - length(u.eye) * 1.12, 0.) / 260., 1.5)); f = max(f, smoothstep(150., 390., length(p.xz)));
+    c = mix(c, HAZE0, f);
+  }
+  if (u.scene == ROAD) { c = mix(c, HAZE2, 1. - exp(-pow(max(dist - 10., 0.) / 120., 1.6))); }
+  if (u.scene == MAP) { c = mix(c, vec3f(.036, .095, .104), smoothstep(40., 105., length(p.xz - vec2f(0., 2.)))); }
+  return vec4f(c, 1.);
+}
+
+// ---- Full-window passes -----------------------------------------------------------------------
+
+struct Screen { @builtin(position) at: vec4f, @location(0) uv: vec2f, @location(1) ndc: vec2f }
+
+@vertex fn screen_vs(@builtin(vertex_index) i: u32) -> Screen {
+  var o: Screen; let c = vec2f(select(0., 2., i == 1u), select(0., 2., i == 2u));
+  o.ndc = c * 2. - 1.; o.uv = vec2f(c.x, 1. - c.y); o.at = vec4f(o.ndc, 1., 1.);
+  return o;
+}
+
+@fragment fn sky_fs(i: Screen) -> @location(0) vec4f {
+  let p = u.inverse * vec4f(i.ndc, 1., 1.); var d = normalize(p.xyz / p.w - u.eye); d.y = max(d.y, 0.);
+  if (u.scene == STUDIO) { return vec4f(mix(COVE, vec3f(.030, .044, .041), smoothstep(.0, .62, d.y)), 1.); }
+  return vec4f(sky(d, 0.), 1.);
+}
+"#
+
+pub const FINISH_WGSL: str = r#"// What happens to the picture after the scene is drawn: bloom, tone and the fade between places.
+struct Pass { cut: f32, fade: f32, spare: vec2f }
+@group(0) @binding(0) var from_map: texture_2d<f32>;
+@group(0) @binding(1) var bloom_map: texture_2d<f32>;
+@group(0) @binding(2) var smooth_sampler: sampler;
+@group(0) @binding(3) var<uniform> u: Pass;
+
+struct Screen { @builtin(position) at: vec4f, @location(0) uv: vec2f }
+
+@vertex fn screen_vs(@builtin(vertex_index) i: u32) -> Screen {
+  var o: Screen; let c = vec2f(select(0., 2., i == 1u), select(0., 2., i == 2u));
+  o.uv = vec2f(c.x, 1. - c.y); o.at = vec4f(c * 2. - 1., 1., 1.);
+  return o;
+}
+
+@fragment fn copy_fs(i: Screen) -> @location(0) vec4f { return textureSampleLevel(from_map, smooth_sampler, i.uv, 0.); }
+
+@fragment fn down_fs(i: Screen) -> @location(0) vec4f {
+  let px = 1. / vec2f(textureDimensions(from_map)); var c = vec3f(0);
+  for (var k = 0; k < 4; k++) {
+    let d = vec2f(f32(k & 1), f32(k >> 1u)) * 2. - 1.;
+    let s = min(textureSampleLevel(from_map, smooth_sampler, i.uv + d * px, 0.).rgb, vec3f(12.));
+    let l = max(s.r, max(s.g, s.b)); c += s * max(l - u.cut, 0.) / max(l, .001);
+  }
+  return vec4f(c * .25, 1.);
+}
+
+@fragment fn up_fs(i: Screen) -> @location(0) vec4f {
+  let px = 1. / vec2f(textureDimensions(from_map)); var c = vec3f(0);
+  for (var k = 0; k < 8; k++) {
+    let a = f32(k) * .785; c += textureSampleLevel(from_map, smooth_sampler, i.uv + vec2f(cos(a), sin(a)) * px * 1.6, 0.).rgb;
+  }
+  return vec4f(c / 8., 1.);
+}
+
+fn aces(x: vec3f) -> vec3f { return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), vec3f(0), vec3f(1)); }
+
+@fragment fn final_fs(i: Screen) -> @location(0) vec4f {
+  var c = textureSampleLevel(from_map, smooth_sampler, i.uv, 0.).rgb + textureSampleLevel(bloom_map, smooth_sampler, i.uv, 0.).rgb * .35;
+  let q = i.uv - .5; c *= 1. - dot(q, q) * .42;
+  c = pow(aces(c * .98), vec3f(1. / 2.2));
+  c += (fract(sin(dot(i.at.xy, vec2f(12.9898, 78.233))) * 43758.5453) - .5) / 255.;
+  return vec4f(mix(vec3f(.082, .145, .122), c, u.fade), 1.);
+}
+"#

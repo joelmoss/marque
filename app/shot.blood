@@ -1,0 +1,63 @@
+/// Draws one still to a PNG without opening a window, for checking the picture on any machine:
+///
+///     marque --shot out.png [--size 1440x900] [--do "20,42,0;2,0,0"]
+///
+/// `--do` lists actions to take first, each an operation and its two numbers.
+namespace marque.app
+
+const RGBA8: u32 = 3
+
+/// The word after `name`, or nothing.
+fn after(args: [str], name: str) -> str {
+    for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return args[i + 1].clone() } }
+    ""
+}
+
+pub fn shot(args: [str], path: str) -> u8 needs { Gpu, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let size = after(args, "--size")
+        let w: u32 = 1440
+        let h: u32 = 900
+        if size != "" {
+            let wh = std.text.split(size, "x")
+            if wh.len() != 2 { fail std.Malformed { at: 0 } }
+            w = std.num.parse_u32(wh[0])?
+            h = std.num.parse_u32(wh[1])?
+        }
+        let g = marque.Game {}
+        for step in std.text.split(after(args, "--do"), ";") {
+            if step == "" { continue }
+            let n = std.text.split(step, ",")
+            if n.len() != 3 { fail std.Malformed { at: 0 } }
+            let _ = marque.act(mut g, std.num.parse_u32(n[0])?, std.num.parse_i32(n[1])?, std.num.parse_i32(n[2])?)
+        }
+
+        let r = Renderer.new(RGBA8)
+        let p = Picture.new()
+        let ww = w.to_f32()
+        let wh = h.to_f32()
+        let stage = if g.phase == 0 { Area { x: 492.0, y: 0.0, w: ww - 492.0, h: wh } } else { Area { x: 0.0, y: 64.0, w: ww - 408.0, h: wh - 150.0 } }
+        p.advance(g, mut r, 0.0, ww, wh, stage, true)
+        let to = Gpu.texture(w, h, RGBA8, 1, 1, 1)
+        p.draw(g, mut r, Gpu.view(to, 0, 1), w, h)
+
+        let pixels: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+        for _ in 0..w.to_u64() * h.to_u64() * 4 { pixels.push(0) }
+        let read = Gpu.read(to, w, h, mut pixels)
+        let wrong = fault()
+        if read == 0 || wrong != "" {
+            std.sys.Stdio.eprintln("The picture could not be drawn. $wrong")
+            return 1
+        }
+        let png: Vec<u8> = try { image.png_encode(image.Image { w: w, h: h, pixels: move pixels })? } catch { _ => [] }
+        if png.len() == 0 {
+            std.sys.Stdio.eprintln("Could not encode the picture")
+            return 1
+        }
+        std.sys.Fs.write(path, png)?
+        0
+    } catch {
+        std.sys.IoError {..} => { std.sys.Stdio.eprintln("Could not write $path"); 1 }
+        _ => { std.sys.Stdio.eprintln("Use --size 1440x900 and --do \"20,42,0;2,0,0\""); 2 }
+    }
+}

@@ -1,0 +1,24 @@
+namespace marque.app
+
+/// The GPU's first complaint since the last call, or nothing.
+fn fault() -> str needs { Gpu } {
+    let said: [u8; 2048] = [0; 2048]
+    let n = Gpu.fault(mut said)
+    std.text.from_utf8_slice(said[..n]) ?? "The GPU gave an unreadable error."
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Gpu, Win } {
+        let args = std.os.args()
+        if Gpu.open() == 0 {
+            std.sys.Stdio.eprintln("Marque needs a GPU with Metal, Direct3D 12 or Vulkan. ${fault()}")
+            return 1
+        }
+        let path = after(args, "--shot")
+        if path != "" { return shot(args, path) }
+        let frames = std.num.parse_u64(after(args, "--frames")) ?? 0
+        let hidden = false
+        for a in args { if a == "--hidden" { hidden = true } }
+        play(hidden, frames)
+    }
+}

@@ -30,7 +30,7 @@ pub fn flagship(g: Game) -> Design {
     best
 }
 
-fn shown(g: Game) -> Design {
+pub fn shown(g: Game) -> Design {
     if g.phase == 0 { return Design { kind: 1, front: 2, mid: 0, rear: 1, color: g.livery, finish: GLOSS, tech: [3, 3, 3, 3, 3, 3] } }
     if g.screen == SCREEN_TEST && g.models[g.slot].stage != EMPTY { return g.models[g.slot].design }
     if g.screen == SCREEN_DESIGN { return g.draft }

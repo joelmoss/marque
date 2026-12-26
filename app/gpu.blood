@@ -1,0 +1,53 @@
+/// The GPU, as `gpu.c` offers it. Handles are 64-bit numbers, 0 for none.
+namespace marque.app
+
+@repr(u32) @derive(Copy, Eq)
+pub enum Format { None, Hdr, Depth, Rgba8, Bgra8, Grey }
+
+/// What a shader's slot takes.
+pub const NUMBERS: u32 = 0
+pub const PICTURE: u32 = 1
+pub const DEPTHS: u32 = 2
+pub const SMOOTH: u32 = 3
+pub const COMPARE: u32 = 4
+
+/// How a pipeline draws. The fields are explained in `gpu.c`, which reads the same layout.
+@repr(C) @derive(Copy)
+pub struct Recipe {
+    pub shader: u64
+    pub target: u32 = 0
+    pub blend: u32 = 0
+    pub depth: u32 = 0
+    pub samples: u32 = 1
+    pub bias: i32 = 0
+    pub slope: f32 = 0.0
+}
+
+pub extern service Gpu {
+    fn open() -> u32 = "mq_gpu_open"
+    fn name(mut out: [u8]) -> u64 = "mq_gpu_name"
+    fn fault(mut out: [u8]) -> u64 = "mq_gpu_fault"
+    fn shader(code: [u8]) -> u64 = "mq_gpu_shader"
+    fn buffer(holds: u32, bytes: u64) -> u64 = "mq_gpu_buffer"
+    fn write(buffer: u64, at: u64, data: [f32]) = "mq_gpu_write"
+    fn texture(w: u32, h: u32, format: u32, samples: u32, levels: u32, drawn: u32) -> u64 = "mq_gpu_texture"
+    fn view(texture: u64, level: u32, levels: u32) -> u64 = "mq_gpu_view"
+    fn fill(texture: u64, x: u32, y: u32, w: u32, h: u32, pixels: [u8]) = "mq_gpu_fill"
+    fn sampler(compares: u32) -> u64 = "mq_gpu_sampler"
+    fn layout(kinds: [u32]) -> u64 = "mq_gpu_layout"
+    fn group(layout: u64, kinds: [u32], things: [u64]) -> u64 = "mq_gpu_group"
+    fn pipeline(r: Recipe, vs: [u8], fs: [u8], layouts: [u64], buffers: [u32]) -> u64 = "mq_gpu_pipeline"
+    fn pass(color: u64, resolve: u64, depth: u64, keep: u32, keep_depth: u32) = "mq_gpu_pass"
+    fn use_pipeline(pipeline: u64) = "mq_gpu_use"
+    fn bind(at: u32, group: u64) = "mq_gpu_bind"
+    fn vertices(at: u32, buffer: u64) = "mq_gpu_vertices"
+    fn clip(x: u32, y: u32, w: u32, h: u32) = "mq_gpu_clip"
+    fn draw(first: u32, count: u32, instance_at: u32, instances: u32) = "mq_gpu_draw"
+    fn submit() = "mq_gpu_submit"
+    fn surface(kind: u32, a: u64, b: u64) -> u32 = "mq_gpu_surface"
+    fn fit(w: u32, h: u32) = "mq_gpu_fit"
+    fn acquire() -> u64 = "mq_gpu_acquire"
+    fn present() = "mq_gpu_present"
+    fn read(texture: u64, w: u32, h: u32, mut out: [u8]) -> u32 = "mq_gpu_read"
+    fn free(kind: u32, handle: u64) = "mq_gpu_free"
+}

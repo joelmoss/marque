@@ -1,0 +1,46 @@
+/// The window, as `window.c` offers it.
+namespace marque.app
+
+@repr(C) @derive(Copy)
+pub struct Size { pub w: u32 = 0, pub h: u32 = 0, pub px_w: u32 = 0, pub px_h: u32 = 0 }
+
+/// Something that happened. Which fields mean anything depends on the kind.
+@repr(C) @derive(Copy)
+pub struct Event {
+    pub kind: u32 = 0
+    /// An SDL key code: the character for letters and digits.
+    pub key: u32 = 0
+    pub mods: u32 = 0
+    /// Which button, or 1 for a key that is repeating.
+    pub button: u32 = 0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+}
+
+const EV_QUIT: u32 = 1
+const EV_SIZED: u32 = 2
+const EV_MOVED: u32 = 3
+const EV_PRESSED: u32 = 4
+const EV_RELEASED: u32 = 5
+const EV_WHEELED: u32 = 6
+const EV_KEYED: u32 = 7
+const EV_TYPED: u32 = 8
+const EV_BLURRED: u32 = 9
+const EV_PADDED: u32 = 10
+
+pub extern service Win {
+    fn open(title: [u8], w: u32, h: u32, least_w: u32, least_h: u32, hidden: u32) -> u32 = "mq_win_open"
+    fn fault(mut out: [u8]) -> u64 = "mq_win_fault"
+    fn native(mut out: [u64]) -> u32 = "mq_win_native"
+    fn size(mut out: Size) = "mq_win_size"
+    fn next(wait_ms: u32, mut out: Event) -> u32 = "mq_win_next"
+    fn typed(mut out: [u8]) -> u64 = "mq_win_typed"
+    fn typing(on: u32, x: i32, y: i32, w: i32, h: i32) = "mq_win_typing"
+    fn fullscreen(on: u32) = "mq_win_fullscreen"
+    fn is_fullscreen() -> u32 = "mq_win_is_fullscreen"
+    fn cursor(kind: u32) = "mq_win_cursor"
+    fn folder(mut out: [u8]) -> u64 = "mq_win_folder"
+    fn close() = "mq_win_close"
+}

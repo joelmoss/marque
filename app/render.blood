@@ -1,0 +1,344 @@
+/// Draws whatever the game puts in its vertex buffer. Knows nothing about cars or companies.
+namespace marque.app
+
+const SHADOW: u32 = 2048
+const SAMPLES: u32 = 4
+const BLOOMS: u64 = 4
+/// Floats in the shaders' `Frame`, in one instance, and in one draw from the game.
+const FRAME_LEN: u64 = 100
+const INSTANCE_LEN: u64 = 20
+const DRAW_LEN: u64 = 20
+/// The studio floor is the first draw, and does not appear in its own reflection.
+const FLOOR_DRAWS: u64 = 1
+
+const HDR: u32 = 1
+const DEPTH: u32 = 2
+
+const REPLACE: u32 = 0
+const OVER: u32 = 1
+const ADD: u32 = 2
+
+const HOLDS_NUMBERS: u32 = 0
+const HOLDS_VERTICES: u32 = 1
+
+const FREE_BUFFER: u32 = 0
+const FREE_TEXTURE: u32 = 1
+const FREE_VIEW: u32 = 2
+const FREE_GROUP: u32 = 3
+
+/// What the picture needs besides the game's own frame.
+pub struct Look {
+    pub scene: u8
+    pub time: f32
+    pub fade: f32
+    /// Height, share and whether it is chosen, for each territory.
+    pub lands: [[f32; 3]; 8]
+    pub livery: [f32; 3]
+    pub finish: u8
+}
+
+/// One view of the frame's numbers: the sun's, the mirror's or the player's.
+@derive(Copy)
+struct Eye { buffer: u64, group: u64 }
+
+/// Everything that depends on the window's size.
+struct Targets {
+    w: u32 = 0
+    h: u32 = 0
+    /// What to give back when the size changes, as (kind, handle).
+    owned: Vec<(u32, u64)>
+    samples: u64 = 0
+    depth: u64 = 0
+    color: u64 = 0
+    mirror: u64 = 0
+    mirror_small: u64 = 0
+    mirror_depth: u64 = 0
+    blooms: [u64; 4] = [0; 4]
+    downs: [u64; 4] = [0; 4]
+    ups: [u64; 4] = [0; 4]
+    maps: u64 = 0
+    shrink: u64 = 0
+    last: u64 = 0
+}
+
+pub struct Renderer {
+    shadow: u64
+    solid: u64
+    clear: u64
+    mirror_solid: u64
+    mirror_clear: u64
+    sky: u64
+    copy: u64
+    down: u64
+    up: u64
+    last: u64
+    maps_layout: u64
+    finish_layout: u64
+    smooth: u64
+    compare: u64
+    shadow_map: u64
+    /// Stands in for the reflection while the reflection itself is being drawn.
+    no_mirror: u64
+    sun: Eye
+    glass: Eye
+    player: Eye
+    bright: u64
+    all: u64
+    fade: u64
+    vertices: u64 = 0
+    vertex_room: u64 = 0
+    instances: u64 = 0
+    instance_room: u64 = 0
+    targets: Targets
+    /// Kept between frames so that drawing does not allocate.
+    numbers: Vec<f32>
+}
+
+const MAPS: [u32; 4] = [DEPTHS, COMPARE, PICTURE, SMOOTH]
+const FINISHES: [u32; 4] = [PICTURE, PICTURE, SMOOTH, NUMBERS]
+/// A vertex is position, normal, then material and a spare. An instance is a matrix and a paint.
+const MESH_BUFFERS: [u32; 13] = [32, 0, 3, 3, 2, 0, 80, 1, 4, 4, 4, 4, 4]
+const NO_BUFFERS: [u32; 0] = []
+
+/// `output` is the format of the pictures `draw` will fill. It must not be an sRGB one, because the
+/// last pass already encodes its colours.
+pub fn Renderer.new(output: u32) -> Renderer needs { Gpu } {
+    let scene = Gpu.shader(SCENE_WGSL)
+    let finish = Gpu.shader(FINISH_WGSL)
+    let eye_layout = Gpu.layout([NUMBERS])
+    let maps_layout = Gpu.layout(MAPS)
+    let finish_layout = Gpu.layout(FINISHES)
+    let places = [eye_layout, maps_layout]
+    let ends = [finish_layout]
+
+    let mesh = Recipe { shader: scene, target: HDR, depth: 1, samples: SAMPLES }
+    let glass = Recipe { blend: OVER, depth: 2, ..mesh }
+    let flat = Recipe { shader: finish, target: HDR }
+
+    let smooth = Gpu.sampler(0)
+    let compare = Gpu.sampler(1)
+    let shadow_map = Gpu.view(Gpu.texture(SHADOW, SHADOW, DEPTH, 1, 1, 1), 0, 1)
+    let blank = Gpu.view(Gpu.texture(1, 1, HDR, 1, 1, 1), 0, 1)
+
+    Renderer {
+        shadow: Gpu.pipeline(Recipe { shader: scene, depth: 1, bias: 3, slope: 2.0 }, "mesh_vs", "shadow_fs", [eye_layout], MESH_BUFFERS)
+        solid: Gpu.pipeline(mesh, "mesh_vs", "mesh_fs", places, MESH_BUFFERS)
+        clear: Gpu.pipeline(glass, "mesh_vs", "mesh_fs", places, MESH_BUFFERS)
+        mirror_solid: Gpu.pipeline(Recipe { samples: 1, ..mesh }, "mesh_vs", "mesh_fs", places, MESH_BUFFERS)
+        mirror_clear: Gpu.pipeline(Recipe { samples: 1, ..glass }, "mesh_vs", "mesh_fs", places, MESH_BUFFERS)
+        sky: Gpu.pipeline(Recipe { depth: 3, ..mesh }, "screen_vs", "sky_fs", places, NO_BUFFERS)
+        copy: Gpu.pipeline(flat, "screen_vs", "copy_fs", ends, NO_BUFFERS)
+        down: Gpu.pipeline(flat, "screen_vs", "down_fs", ends, NO_BUFFERS)
+        up: Gpu.pipeline(Recipe { blend: ADD, ..flat }, "screen_vs", "up_fs", ends, NO_BUFFERS)
+        last: Gpu.pipeline(Recipe { target: output, ..flat }, "screen_vs", "final_fs", ends, NO_BUFFERS)
+        maps_layout: maps_layout
+        finish_layout: finish_layout
+        smooth: smooth
+        compare: compare
+        shadow_map: shadow_map
+        no_mirror: Gpu.group(maps_layout, MAPS, [shadow_map, compare, blank, smooth])
+        sun: eye(eye_layout)
+        glass: eye(eye_layout)
+        player: eye(eye_layout)
+        bright: pass_numbers(1.1, 1.0)
+        all: pass_numbers(0.0, 1.0)
+        fade: pass_numbers(0.0, 0.0)
+        targets: Targets { owned: [] }
+        numbers: Vec.with_capacity(2048)
+    }
+}
+
+fn eye(layout: u64) -> Eye needs { Gpu } {
+    let buffer = Gpu.buffer(HOLDS_NUMBERS, FRAME_LEN * 4)
+    Eye { buffer: buffer, group: Gpu.group(layout, [NUMBERS], [buffer]) }
+}
+
+fn pass_numbers(cut: f32, fade: f32) -> u64 needs { Gpu } {
+    let b = Gpu.buffer(HOLDS_NUMBERS, 16)
+    Gpu.write(b, 0, [cut, fade, 0.0, 0.0])
+    b
+}
+
+/// Takes new geometry, eight floats to a vertex.
+pub fn Renderer.upload(mut r: Renderer, mesh: [f32]) needs { Gpu } {
+    let bytes = mesh.len() * 4
+    if bytes > r.vertex_room {
+        Gpu.free(FREE_BUFFER, r.vertices)
+        r.vertices = Gpu.buffer(HOLDS_VERTICES, bytes)
+        r.vertex_room = bytes
+    }
+    Gpu.write(r.vertices, 0, mesh)
+}
+
+fn Targets.add(mut t: Targets, w: u32, h: u32, format: u32, samples: u32) -> u64 needs { Gpu } {
+    let texture = Gpu.texture(w, h, format, samples, 1, 1)
+    let view = Gpu.view(texture, 0, 1)
+    t.owned.push((FREE_VIEW, view))
+    t.owned.push((FREE_TEXTURE, texture))
+    view
+}
+
+fn Renderer.finish_group(mut r: Renderer, from: u64, bloom: u64, numbers: u64) -> u64 needs { Gpu } {
+    let g = Gpu.group(r.finish_layout, FINISHES, [from, bloom, r.smooth, numbers])
+    r.targets.owned.push((FREE_GROUP, g))
+    g
+}
+
+fn Renderer.resize(mut r: Renderer, w: u32, h: u32) needs { Gpu } {
+    if r.targets.w == w && r.targets.h == h { return }
+    for (kind, handle) in r.targets.owned { Gpu.free(kind, handle) }
+    let t = Targets { w: w, h: h, owned: [] }
+    t.samples = t.add(w, h, HDR, SAMPLES)
+    t.depth = t.add(w, h, DEPTH, SAMPLES)
+    t.color = t.add(w, h, HDR, 1)
+    let mw = std.num.max(w / 2, 8)
+    let mh = std.num.max(h / 2, 8)
+    let mirror = Gpu.texture(mw, mh, HDR, 1, 2, 1)
+    t.mirror = Gpu.view(mirror, 0, 1)
+    t.mirror_small = Gpu.view(mirror, 1, 1)
+    let mirror_all = Gpu.view(mirror, 0, 2)
+    for v in [t.mirror, t.mirror_small, mirror_all] { t.owned.push((FREE_VIEW, v)) }
+    t.owned.push((FREE_TEXTURE, mirror))
+    t.mirror_depth = t.add(mw, mh, DEPTH, 1)
+    for i in 0..BLOOMS {
+        let by = (i + 2).to_u32()
+        t.blooms[i] = t.add(std.num.max(w >> by, 2), std.num.max(h >> by, 2), HDR, 1)
+    }
+    t.maps = Gpu.group(r.maps_layout, MAPS, [r.shadow_map, r.compare, mirror_all, r.smooth])
+    t.owned.push((FREE_GROUP, t.maps))
+    r.targets = move t
+
+    // A pass may not read what it draws on, so those without bloom name their source twice.
+    let color = r.targets.color
+    let blooms = r.targets.blooms
+    r.targets.downs[0] = r.finish_group(color, color, r.bright)
+    for i in 1..BLOOMS { r.targets.downs[i] = r.finish_group(blooms[i - 1], blooms[i - 1], r.all) }
+    for i in 0..BLOOMS { r.targets.ups[i] = r.finish_group(blooms[i], blooms[i], r.all) }
+    r.targets.shrink = r.finish_group(r.targets.mirror, r.targets.mirror, r.all)
+    r.targets.last = r.finish_group(color, blooms[0], r.fade)
+}
+
+/// The shaders' `Frame`. `up` is -1 for the world seen in the studio floor.
+fn put_frame(mut out: Vec<f32>, f: [f32], look: Look, vp: u64, up: f32, inverse: [f32; 16], w: u32, h: u32) {
+    out.clear()
+    for i in vp..vp + 16 { out.push(f[i]) }
+    for i in 16..32u64 { out.push(f[i]) }
+    for v in inverse { out.push(v) }
+    for v in [f[32], f[33] * up, f[34], up, f[36], f[37], f[38], look.time] { out.push(v) }
+    for v in look.livery { out.push(v) }
+    for v in [look.finish.to_f32(), f[42], f[43], f[44], look.scene.to_f32(), w.to_f32(), h.to_f32(), look.fade, 0.0] { out.push(v) }
+    for land in look.lands {
+        for v in land { out.push(v) }
+        out.push(0.0)
+    }
+}
+
+/// Draws one frame from the game, `f`, over the whole of the view `output`.
+pub fn Renderer.draw(mut r: Renderer, output: u64, w: u32, h: u32, f: [f32], look: Look) needs { Gpu } {
+    if r.vertices == 0 { return }
+    r.resize(w, h)
+    let count = f[40].to_u64()
+
+    r.numbers.clear()
+    let paint: [f32; 3] = [0.0; 3]
+    for i in 0..count {
+        let at = marque.HEAD + i * DRAW_LEN
+        // A part with no paint of its own shows none, so it can keep the last one.
+        if f[at + 3] > 0.0 {
+            let c = f[at + 3].to_u32() - 1
+            paint = [(c >> 16).to_f32() / 255.0, ((c >> 8) & 255).to_f32() / 255.0, (c & 255).to_f32() / 255.0]
+        }
+        for k in at + 4..at + 20 { r.numbers.push(f[k]) }
+        for v in paint { r.numbers.push(v) }
+        r.numbers.push(0.0)
+    }
+    if count > r.instance_room {
+        Gpu.free(FREE_BUFFER, r.instances)
+        r.instance_room = count * 2
+        r.instances = Gpu.buffer(HOLDS_VERTICES, r.instance_room * INSTANCE_LEN * 4)
+    }
+    Gpu.write(r.instances, 0, r.numbers.view_of())
+
+    let inverse = invert(f)
+    put_frame(mut r.numbers, f, look, 0, 1.0, inverse, w, h)
+    Gpu.write(r.player.buffer, 0, r.numbers.view_of())
+    put_frame(mut r.numbers, f, look, 16, 1.0, inverse, w, h)
+    Gpu.write(r.sun.buffer, 0, r.numbers.view_of())
+    Gpu.write(r.fade, 0, [0.0, look.fade, 0.0, 0.0])
+
+    Gpu.pass(0, 0, r.shadow_map, 0, 1)
+    Gpu.bind(0, r.sun.group)
+    r.parts(f, 0, r.shadow, 0)
+
+    if look.scene == marque.STUDIO {
+        put_frame(mut r.numbers, f, look, 0, -1.0, inverse, w, h)
+        Gpu.write(r.glass.buffer, 0, r.numbers.view_of())
+        Gpu.pass(r.targets.mirror, 0, r.targets.mirror_depth, 0, 0)
+        Gpu.bind(0, r.glass.group)
+        Gpu.bind(1, r.no_mirror)
+        r.parts(f, FLOOR_DRAWS, r.mirror_solid, r.mirror_clear)
+        screen(r.copy, r.targets.shrink, r.targets.mirror_small, false)
+    }
+
+    Gpu.pass(r.targets.samples, r.targets.color, r.targets.depth, 0, 0)
+    Gpu.bind(0, r.player.group)
+    Gpu.bind(1, r.targets.maps)
+    Gpu.use_pipeline(r.sky)
+    Gpu.draw(0, 3, 0, 1)
+    r.parts(f, 0, r.solid, r.clear)
+
+    for i in 0..BLOOMS { screen(r.down, r.targets.downs[i], r.targets.blooms[i], false) }
+    for k in 1..BLOOMS {
+        let i = BLOOMS - k
+        screen(r.up, r.targets.ups[i], r.targets.blooms[i - 1], true)
+    }
+    screen(r.last, r.targets.last, output, false)
+}
+
+/// Draws the scene's parts in order. Without a pipeline for them, see-through parts are left out.
+fn Renderer.parts(r: Renderer, f: [f32], from: u64, solid: u64, clear: u64) needs { Gpu } {
+    Gpu.vertices(0, r.vertices)
+    Gpu.vertices(1, r.instances)
+    let using: u64 = 0
+    for i in from..f[40].to_u64() {
+        let at = marque.HEAD + i * DRAW_LEN
+        let want = if f[at + 2] > 0.0 { clear } else { solid }
+        if want == 0 { continue }
+        if want != using {
+            Gpu.use_pipeline(want)
+            using = want
+        }
+        Gpu.draw(f[at].to_u32(), f[at + 1].to_u32(), i.to_u32(), 1)
+    }
+}
+
+/// One triangle over all of `to`.
+fn screen(pipeline: u64, group: u64, to: u64, keep: bool) needs { Gpu } {
+    Gpu.pass(to, 0, 0, if keep { 1 } else { 0 }, 0)
+    Gpu.use_pipeline(pipeline)
+    Gpu.bind(0, group)
+    Gpu.draw(0, 3, 0, 1)
+}
+
+/// The inverse of the matrix in the first sixteen numbers of `m`.
+fn invert(m: [f32]) -> [f32; 16] {
+    let a: [f32; 6] = [0.0; 6]
+    let b: [f32; 6] = [0.0; 6]
+    for (k, i, j) in [(0u64, 0u64, 1u64), (1, 0, 2), (2, 0, 3), (3, 1, 2), (4, 1, 3), (5, 2, 3)] {
+        a[k] = m[i] * m[4 + j] - m[j] * m[4 + i]
+        b[k] = m[8 + i] * m[12 + j] - m[8 + j] * m[12 + i]
+    }
+    let d = 1.0 / (a[0] * b[5] - a[1] * b[4] + a[2] * b[3] + a[3] * b[2] - a[4] * b[1] + a[5] * b[0])
+    let o: [f32; 16] = [
+        m[5] * b[5] - m[6] * b[4] + m[7] * b[3], m[2] * b[4] - m[1] * b[5] - m[3] * b[3],
+        m[13] * a[5] - m[14] * a[4] + m[15] * a[3], m[10] * a[4] - m[9] * a[5] - m[11] * a[3],
+        m[6] * b[2] - m[4] * b[5] - m[7] * b[1], m[0] * b[5] - m[2] * b[2] + m[3] * b[1],
+        m[14] * a[2] - m[12] * a[5] - m[15] * a[1], m[8] * a[5] - m[10] * a[2] + m[11] * a[1],
+        m[4] * b[4] - m[5] * b[2] + m[7] * b[0], m[1] * b[2] - m[0] * b[4] - m[3] * b[0],
+        m[12] * a[4] - m[13] * a[2] + m[15] * a[0], m[9] * a[2] - m[8] * a[4] - m[11] * a[0],
+        m[5] * b[1] - m[4] * b[3] - m[6] * b[0], m[0] * b[3] - m[1] * b[1] + m[2] * b[0],
+        m[13] * a[1] - m[12] * a[3] - m[14] * a[0], m[8] * a[3] - m[9] * a[1] + m[10] * a[0],
+    ]
+    for i in 0..16u64 { o[i] = o[i] * d }
+    o
+}
