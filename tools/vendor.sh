@@ -57,7 +57,8 @@ case "$(uname -s)-$(uname -m)" in
     # AccessKit has no build for 64-bit ARM. Without its header, reader.c does nothing there.
     if [ "$(uname -m)" = x86_64 ]; then
       # Both it and wgpu-native carry Rust's runtime, so keep all but its own functions to itself.
-      ld -r --whole-archive "$access/lib/linux/x86_64/static/libaccesskit.a" -o "$work/accesskit.o"
+      # LLVM's linker also needs the parts it would share with others merged in.
+      ld -r --force-group-allocation --whole-archive "$access/lib/linux/x86_64/static/libaccesskit.a" -o "$work/accesskit.o"
       objcopy --wildcard --keep-global-symbol='accesskit_*' "$work/accesskit.o"
       ar rcs "$into/lib/libaccesskit.a" "$work/accesskit.o"
     else
