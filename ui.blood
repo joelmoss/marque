@@ -26,6 +26,7 @@ pub const OP_LIVERY: u32 = 21
 pub const OP_LEVEL: u32 = 22
 pub const OP_NOTICE: u32 = 23
 pub const OP_TITLE: u32 = 24
+pub const OP_REPAINT: u32 = 25
 
 fn within(v: i32, hi: u64) -> bool { v >= 0 && v.to_u64() < hi }
 
@@ -38,7 +39,10 @@ pub fn act(mut g: Game, op: u32, a: i32, b: i32) -> u32 {
         let fresh = new_game(a.to_u32(), g.level)
         fresh.name = g.name
         fresh.livery = g.livery
-        if paint_open(g.livery.to_u64(), fresh.year()) { fresh.draft.color = g.livery }
+        if paint_open(g.livery.to_u64(), fresh.year()) {
+            fresh.draft.color = g.livery
+            fresh.draft.colors = 1u32 << g.livery.to_u32()
+        }
         if fresh.name[0] == 0 { set_name(mut fresh, b"Marque Motors") }
         g = fresh
         return 0
@@ -72,6 +76,7 @@ pub fn act(mut g: Game, op: u32, a: i32, b: i32) -> u32 {
         17 => if within(a, MEDIA) && within(b, 6) { g.media[a.to_u64()] = b.to_u8() }
         18 => if b >= 60 && b <= 150 { g.wage = b.to_u32() }
         19 => borrow(mut g, a)
+        25 => if within(a, SLOTS) && b >= 0 { let _ = repaint(mut g, a.to_u64(), b.to_u64()) }
         _ => {}
     }
     0
@@ -83,7 +88,7 @@ fn set_draft(mut g: Game, part: i32, v: u8) {
         1 => if v < 3 { g.draft.front = v }
         2 => if v < 3 { g.draft.mid = v }
         3 => if v < 3 { g.draft.rear = v }
-        4 => if paint_open(v.to_u64(), g.year()) { g.draft.color = v }
+        4 => { let _ = toggle_paint(mut g.draft, v.to_u64(), g.year()) }
         11 => if v.to_u64() < finishes(g.year()) { g.draft.finish = v }
         _ => {
             let f = part - 5
@@ -152,17 +157,38 @@ fn hex6(v: u32) -> str {
     s
 }
 
-fn swatches(mut h: str, legend: str, op: u32, part: i32, picked: u8, finish: u8, open: u64 -> bool) {
-    h.push("<fieldset class='paint f$finish'><legend>$legend<b>${PAINTS[picked]}</b></legend><div>")
-    for i in 0..PAINTS.len() {
-        // A colour that has left the shops stays on the drawing it was picked for.
-        if !open(i) && i != picked.to_u64() { continue }
-        let data = if part < 0 { "$op,$i,0" } else { "$op,$part,$i" }
-        h.push("<label style='--c:${hex6(PAINT_HEX[i])}'><input type='radio' name='c$op' data-a='$data' aria-label='${PAINTS[i]}'")
+fn livery_box(mut h: str, picked: u8) {
+    h.push("<fieldset class='paint f$GLOSS'><legend>Company colour<b>${PAINTS[picked]}</b></legend><div>")
+    for i in 0..LIVERIES {
+        h.push("<label style='--c:${hex6(PAINT_HEX[i])}'><input type='radio' name='livery' data-a='$OP_LIVERY,$i,0' aria-label='${PAINTS[i]}'")
         if i.to_u8() == picked { h.push(" checked") }
         h.push("><span></span></label>")
     }
     h.push("</div></fieldset>")
+}
+
+/// The colours a car comes in. A colour that has left the shops stays on a car that offers it.
+fn paint_box(mut h: str, d: Design, op: u32, a: i32, y: f64, can_add: bool) {
+    let names = ""
+    for c in 0..PAINTS.len() {
+        if !d.offers(c) { continue }
+        if names.len() > 0 { names.push(", ") }
+        names.push(PAINTS[c])
+    }
+    h.push("<fieldset class='paint f${d.finish}'><legend>Paint<b>$names</b></legend><div>")
+    let more = can_add && paints(d) < MAX_COLORS
+    let dots = false
+    for c in 0..PAINTS.len() {
+        let on = d.offers(c)
+        if !on && !paint_open(c, y) { continue }
+        let v = vogue(c, y)
+        if v > 0 { dots = true }
+        h.push("<label class='${if v > 0 { "hot" } else { "" }}' style='--c:${hex6(PAINT_HEX[c])}'><input type='checkbox' name='c$c' data-a='$op,$a,$c' aria-label='${PAINTS[c]}${if v > 0 { ", in fashion" } else if v < 0 { ", out of fashion" } else { "" }}'")
+        if on { h.push(" checked") } else if !more { h.push(" disabled") }
+        h.push("><span></span></label>")
+    }
+    let s = style(d, y)
+    h.push("</div></fieldset><p class='note'>${if s >= 0.6 { "Buyers like this paint, so the car sells a little better." } else if s <= -0.6 { "Buyers expect more from the paint now, so the car sells a little worse." } else { "The paint neither helps nor hurts sales." }}${if dots { " A dot marks a colour in fashion." } else { "" }}</p>")
 }
 
 fn fact(mut h: str, name: str, value: str) { h.push("<div><dt>$name</dt><dd>$value</dd></div>") }
@@ -247,7 +273,7 @@ fn pins(mut h: str, g: Game) {
 fn title(mut h: str, g: Game) {
     h.push("<section class='title' data-k='title'><h1>Marque</h1><p>Detroit, January 1908. You have a brick shed, two showrooms and a hundred years to build the biggest car company in the world.</p>")
     h.push("<label class='name'>Company name<input type='text' data-h='name' maxlength='20' value='${firm_or_blank(g)}' placeholder='Marque Motors' autocomplete='off' spellcheck='false'></label>")
-    swatches(mut h, "Company colour", OP_LIVERY, -1, g.livery, GLOSS, { c => c < LIVERIES })
+    livery_box(mut h, g.livery)
     h.push("<fieldset class='pick'><legend>Starting money</legend><div>")
     for (i, name) in [(0u8, "$$90,000, easy"), (1, "$$60,000, fair"), (2, "$$42,000, hard")] {
         h.push("<label><input type='radio' name='level' data-a='22,$i,0'")
@@ -460,7 +486,7 @@ fn design_panel(mut h: str, g: Game) {
     choice(mut h, "Front", OP_DRAFT, 1, FRONT, d.front, { _ => true })
     choice(mut h, "Cabin", OP_DRAFT, 2, MID, d.mid, { _ => true })
     choice(mut h, "Rear", OP_DRAFT, 3, REAR, d.rear, { _ => true })
-    swatches(mut h, "Paint", OP_DRAFT, 4, d.color, d.finish, { c => paint_open(c, y) })
+    paint_box(mut h, d, OP_DRAFT, 4, y, true)
     let ways = finishes(y)
     if ways > 1 { choice(mut h, "Finish", OP_DRAFT, 11, FINISH[..ways], d.finish, { _ => true }) }
     else { h.push("<p class='note'>Varnish is brushed on by hand and dries for weeks. Only dark shades last.</p>") }
@@ -540,7 +566,10 @@ fn test_panel(mut h: str, g: Game) {
         fact(mut h, "In stock", whole(m.stock))
         fact(mut h, "Sold in all", whole(m.total))
     }
-    h.push("</dl><div class='row'>")
+    h.push("</dl>")
+    let coat = paint_price(m.design, y)
+    paint_box(mut h, m.design, OP_REPAINT, slot, y, g.cash >= coat)
+    h.push("<p class='note'>${if paints(m.design) >= MAX_COLORS { "That is as many colours as the paint shop can handle." } else { "Adding a colour costs ${money(coat)}. Dropping one is free." }}</p><div class='row'>")
     if m.stage == PROTOTYPE {
         button(mut h, if m.tested == 1 { "main" } else { "" }, OP_LAUNCH, slot, 0, true, if m.tested == 1 { "Put on sale" } else { "Put on sale untested" })
         button(mut h, "quiet", OP_RETIRE, slot, 0, true, "Scrap prototype")

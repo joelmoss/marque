@@ -21,7 +21,7 @@ pub const PAYOUT: f64 = 0.05
 /// First year of dividends. Until then the owners let a young company keep what it earns.
 pub const PAYOUT_FROM: f64 = 1920.0
 /// Bumped whenever `Game` changes shape, so an old save is refused instead of misread.
-pub const SAVE_VERSION: u32 = 6
+pub const SAVE_VERSION: u32 = 7
 
 /// What the player chooses on the drawing board. `tech` is a level per research field.
 @repr(C) @derive(Copy, Eq)
@@ -30,6 +30,9 @@ pub struct Design {
     pub front: u8 = 1
     pub mid: u8 = 1
     pub rear: u8 = 1
+    /// One bit for each colour in `PAINTS` that buyers can order.
+    pub colors: u32 = 1
+    /// The colour of the car on show.
     pub color: u8 = 0
     pub finish: u8 = 0
     pub tech: [u8; 6] = [0, 0, 0, 0, 0, 0]
@@ -303,6 +306,73 @@ pub fn finishes(y: f64) -> u64 {
     n
 }
 
+pub const MAX_COLORS: u64 = 6
+
+pub fn Design.offers(d: Design, color: u64) -> bool { (d.colors >> color.to_u32()) & 1 == 1 }
+
+pub fn paints(d: Design) -> u64 {
+    let n: u64 = 0
+    for c in 0..PAINT_FROM.len() { if d.offers(c) { n += 1 } }
+    n
+}
+
+/// The colour of the `i`th car off the line, taking each one offered in turn.
+pub fn paint_of(d: Design, i: u64) -> u64 {
+    let skip = i % paints(d)
+    for c in 0..PAINT_FROM.len() {
+        if !d.offers(c) { continue }
+        if skip == 0 { return c }
+        skip -= 1
+    }
+    0
+}
+
+/// Adds a colour, or takes away one already offered. A car always keeps at least one.
+pub fn toggle_paint(mut d: Design, color: u64, y: f64) -> bool {
+    if color >= PAINT_FROM.len() { return false }
+    let bit = 1u32 << color.to_u32()
+    if d.offers(color) {
+        if d.colors == bit { return false }
+        d.colors ^= bit
+        if d.color.to_u64() == color { d.color = paint_of(d, paints(d) - 1).to_u8() }
+        return true
+    }
+    if !paint_open(color, y) || paints(d) >= MAX_COLORS { return false }
+    d.colors |= bit
+    d.color = color.to_u8()
+    true
+}
+
+/// 1 while a colour is the fashion, -1 once it has left the shops.
+pub fn vogue(color: u64, y: f64) -> i32 {
+    let from = PAINT_FROM[color]
+    if y >= PAINT_TO[color] { -1 } else if from > 1908.0 && y >= from && y < from + 10.0 { 1 } else { 0 }
+}
+
+/// What a wider choice is worth. Each further colour finds fewer new buyers.
+const CHOICE: [f64; 7] = [0.0, 0.0, 0.7, 1.1, 1.4, 1.55, 1.65]
+const FINISH_APPEAL: [f64; 5] = [0.0, 0.0, 0.9, 1.2, 1.1]
+const FINISH_COST: [f64; 5] = [0.0, 0.0, 0.015, 0.022, 0.022]
+const COLOR_COST: f64 = 0.006
+
+/// Points of quality that paint adds or takes away. Kept small: paint tips a sale, it never makes one.
+pub fn style(d: Design, y: f64) -> f64 {
+    let n = paints(d)
+    let fresh = false
+    let stale: f64 = 0.0
+    for c in 0..PAINT_FROM.len() {
+        if !d.offers(c) { continue }
+        let v = vogue(c, y)
+        if v > 0 { fresh = true }
+        if v < 0 { stale += 1.0 }
+    }
+    // Buyers come to expect a choice of colours, and a shine.
+    let s = CHOICE[n] - ramp(y, 1924.0, 1955.0) + FINISH_APPEAL[d.finish] - 0.9 * stale / n.to_f64()
+    if fresh { s += 0.9 }
+    if d.finish < GLOSS { s -= 1.2 * ramp(y, 1924.0, 1932.0) }
+    std.f64.clamp(s, -2.5, 2.5)
+}
+
 /// Compacts arrive with streamlined bodies.
 pub fn kind_open(kind: u8, body: u8) -> bool { kind != 3 || body >= 2 }
 
@@ -361,6 +431,7 @@ pub fn material(d: Design, y: f64) -> f64 {
     if d.mid == 2 { parts *= 1.05 }
     if d.front == 2 { parts *= 1.05 }
     if d.rear == 2 { parts *= 1.03 }
+    parts *= 1.0 + FINISH_COST[d.finish] + COLOR_COST * (paints(d) - 1).to_f64()
     parts * KIND_COST[d.kind] * index(y)
 }
 
@@ -374,6 +445,9 @@ pub fn tooling(d: Design, y: f64) -> f64 {
     for i in 0..FIELDS { levels += d.tech[i].to_u64() }
     (3500.0 + 450.0 * levels.to_f64()) * index(y) * trade(y) * KIND_COST[d.kind]
 }
+
+/// Setting up the paint shop for one more colour on a car already designed.
+pub fn paint_price(d: Design, y: f64) -> f64 { tooling(d, y) * 0.04 }
 
 pub fn test_price(y: f64) -> f64 { 900.0 * index(y) * (1.0 + frontier(y)) }
 
@@ -581,6 +655,16 @@ pub fn test_model(mut g: Game, slot: u64) -> bool {
     true
 }
 
+/// Changes the colours of a finished design. Adding one costs money; dropping one is free.
+pub fn repaint(mut g: Game, slot: u64, color: u64) -> bool {
+    let d = g.models[slot].design
+    if g.models[slot].stage == EMPTY || color >= PAINT_FROM.len() { return false }
+    let cost = if d.offers(color) { 0.0 } else { paint_price(d, g.year()) }
+    if g.cash < cost || !toggle_paint(mut g.models[slot].design, color, g.year()) { return false }
+    spend(mut g, cost)
+    true
+}
+
 pub fn launch(mut g: Game, slot: u64) -> bool {
     if g.models[slot].stage != PROTOTYPE { return false }
     g.models[slot].stage = ON_SALE
@@ -733,7 +817,7 @@ fn sell(mut g: Game, mut book: Ledger, y: f64) {
     for m in 0..SLOTS {
         g.models[m].wanted = 0.0
         g.models[m].sold = 0.0
-        if g.models[m].stage == ON_SALE { q[m] = quality(g.models[m].design, g.turn) }
+        if g.models[m].stage == ON_SALE { q[m] = quality(g.models[m].design, g.turn) + style(g.models[m].design, y) }
     }
     for r in 0..RIVALS {
         g.rivals[r].sold = 0.0

@@ -15,13 +15,14 @@ const draft = bytes().findIndex((b, i) => b !== before[i]) - 1
 const gl = document.createElement('canvas'), r = createRenderer(gl), sheet = document.querySelector('#sheet'), c2 = sheet.getContext('2d')
 const lands = new Float32Array(24)
 function shot(d, yaw, pitch, dist, w, h) {
-  bytes().set([d.k, d.f, d.m, d.r, d.c, d.p, d.e, d.e, d.e, d.e, d.e, d.e], draft)
+  const mask = 1 << d.c
+  bytes().set([d.k, d.f, d.m, d.r, mask, mask >> 8, mask >> 16, mask >> 24, d.c, d.p, d.e, d.e, d.e, d.e, d.e, d.e], draft)
   const n = x.mq_mesh(g, verts, 420000 * 8, parts, 16)
   r.upload(new Float32Array(x.memory.buffer, verts, n * 8)); r.resize(w, h)
   new Float32Array(x.memory.buffer, view, 12).set([0, w / h, 2, 0, 0, yaw, pitch, dist, 0.5, 0, 0.62, 0])
   const m = x.mq_frame(g, view, 12, parts, 16, out, 2048)
-  x.mq_colors(g, small, 7)
-  r.draw(new Float32Array(x.memory.buffer, out, m), { time: 0, scene: 1, lands, colors: new Float32Array(x.memory.buffer, small, 7).slice(), fade: 1 })
+  x.mq_colors(g, small, 4)
+  r.draw(new Float32Array(x.memory.buffer, out, m), { time: 0, scene: 1, lands, colors: new Float32Array(x.memory.buffer, small, 4).slice(), fade: 1 })
   return n
 }
 const q = new URLSearchParams(location.hash.slice(1)), num = (k, d) => q.has(k) ? Number(q.get(k)) : d

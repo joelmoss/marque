@@ -122,9 +122,8 @@ export function createRenderer(canvas) {
       gl.uniform3f(u.uEye, f[32], f[33] * mirror, f[34])
       gl.uniform3f(u.uSun, f[36], f[37], f[38])
       gl.uniformMatrix4fv(u.uLight, false, f.subarray(16, 32))
-      gl.uniform3fv(u.uPaint, state.colors.subarray(0, 3))
-      gl.uniform3fv(u.uLivery, state.colors.subarray(3, 6))
-      gl.uniform1i(u.uFinish, state.colors[6])
+      gl.uniform3fv(u.uLivery, state.colors.subarray(0, 3))
+      gl.uniform1i(u.uFinish, state.colors[3])
       gl.uniform4f(u.uFoot, f[42], f[43], f[44], 0)
       gl.uniform2f(u.uView, size.w, size.h)
       gl.uniform1i(u.uShadow, 0)
@@ -136,6 +135,10 @@ export function createRenderer(canvas) {
       const at = 48 + i * 20, clear = f[at + 2] > 0
       if (clear && light) continue
       gl.uniformMatrix4fv(u.uM, false, f.subarray(at + 4, at + 20))
+      if (u.uPaint && f[at + 3] > 0) {
+        const c = f[at + 3] - 1
+        gl.uniform3f(u.uPaint, (c >> 16) / 255, (c >> 8 & 255) / 255, (c & 255) / 255)
+      }
       if (clear) {
         gl.enable(gl.BLEND)
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)

@@ -40,7 +40,7 @@ function patch(from, to) {
       for (const { name } of [...o.attributes]) if (!n.hasAttribute(name) && name !== 'data-live') o.removeAttribute(name)
       for (const { name, value } of n.attributes) if (o.getAttribute(name) !== value) o.setAttribute(name, value)
       if (o.nodeName === 'INPUT') {
-        if (o.type === 'radio') o.checked = n.hasAttribute('checked')
+        if (o.type === 'radio' || o.type === 'checkbox') o.checked = n.hasAttribute('checked')
         else if (o.type === 'range') o.value = n.getAttribute('value')
       }
       patch(o, n)
@@ -123,7 +123,7 @@ ui.addEventListener('click', e => {
   }
 })
 ui.addEventListener('change', e => {
-  if (e.target.type === 'radio') act(...e.target.dataset.a.split(',').map(Number))
+  if (e.target.type === 'radio' || e.target.type === 'checkbox') act(...e.target.dataset.a.split(',').map(Number))
   else if (e.target.nodeName === 'SELECT') act(...e.target.dataset.r.split(',').map(Number), Number(e.target.value))
 })
 ui.addEventListener('input', e => {
@@ -168,7 +168,7 @@ function measure() {
 const orbit = { yaw: 0, pitch: 0, zoom: 1 }
 let cam = null, key = -1, scene = -1, fade = 0, last = 0, clock = 0, scale = 1, slow = 0
 const lift = new Float32Array(24)
-const colors = new Float32Array(7)
+const colors = new Float32Array(4)
 
 canvas.addEventListener('pointerdown', e => {
   canvas.setPointerCapture(e.pointerId)
@@ -249,8 +249,8 @@ function tick(now) {
     lift[i * 3 + 1] += (lands[i * 2] - lift[i * 3 + 1]) * e
     lift[i * 3 + 2] += (lands[i * 2 + 1] - lift[i * 3 + 2]) * e
   }
-  x.mq_colors(game, small, 7)
-  colors.set(f32(small, 7))
+  x.mq_colors(game, small, 4)
+  colors.set(f32(small, 4))
   renderer.draw(f, { time: clock, scene, lands: lift, colors, fade })
 
   const pins = ui.querySelectorAll('.pin'), from = 48 + f[40] * 20

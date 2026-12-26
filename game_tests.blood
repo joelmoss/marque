@@ -249,6 +249,59 @@ test "only paint on sale can go on the drawing board" {
     assert g.draft.color == 1 && g.draft.finish == GLOSS
 }
 
+test "a car keeps at least one colour and offers six at most" {
+    let d = Design {}
+    assert !toggle_paint(mut d, 0, 1955.0) && d.offers(0)
+    for c in 1..PAINTS.len() { let _ = toggle_paint(mut d, c, 1955.0) }
+    assert paints(d) == MAX_COLORS
+    // Dropping the colour on show falls back to one still offered.
+    let shown = d.color.to_u64()
+    assert toggle_paint(mut d, shown, 1955.0) && !d.offers(shown) && d.offers(d.color.to_u64())
+    // The line takes each colour in turn.
+    for i in 0..5u64 { assert d.offers(paint_of(d, i)) && paint_of(d, i) == paint_of(d, i + 5) }
+    assert paint_of(d, 0) != paint_of(d, 1)
+    assert !toggle_paint(mut d, 99, 1955.0)
+}
+
+test "adding a colour to a finished car costs money and dropping one is free" {
+    let g = new_game(3, 1)
+    assert build_prototype(mut g)
+    let cash = g.cash
+    assert repaint(mut g, 0, 2) && g.cash < cash
+    let after = g.cash
+    assert repaint(mut g, 0, 2) && g.cash == after
+    // Cherry is not on sale in 1908, slot 1 is empty, and there must be money.
+    assert !repaint(mut g, 0, 1) && !repaint(mut g, 1, 2) && !repaint(mut g, 0, 99)
+    g.cash = 0.0
+    assert !repaint(mut g, 0, 2) && g.cash == 0.0
+}
+
+/// Cars sold in January 1971 by a company with nothing else on offer.
+priv fn sold(d: Design) -> f64 {
+    let g = new_game(3, 1)
+    g.turn = 756
+    g.lands[0].offices = 10
+    g.models[0] = Model { design: d, stage: ON_SALE, tested: 1, price: usual_price(0, g.year()), stock: 1.0e6 }
+    end_month(mut g)
+    g.models[0].sold
+}
+
+test "good paint sells a few more cars and dated paint a few less" {
+    let y = 1971.0
+    let plain = Design { finish: GLOSS, colors: 1 | 1u32 << 2 | 1u32 << 3, tech: [4, 4, 4, 4, 4, 4] }
+    let bright = plain
+    bright.colors |= 1u32 << 13
+    bright.finish = 2
+    let dated = plain
+    dated.colors = 1u32 << 9
+    dated.finish = 0
+    let usual = sold(plain)
+    assert sold(bright) > usual && sold(bright) < usual * 1.15
+    assert sold(dated) < usual && sold(dated) > usual * 0.85
+    // It is not free.
+    assert material(bright, y) > material(plain, y) && material(bright, y) < material(plain, y) * 1.03
+}
+
 test "losses in the past year are set against tax" {
     let y = 1960.0
     let g = new_game(3, 1)

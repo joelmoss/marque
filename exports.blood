@@ -74,13 +74,12 @@ pub fn mq_lands(g: Game, mut out: [f32]) {
     }
 }
 
-/// Paint of the car on show, then the livery, as sRGB from 0 to 1, then the car's finish.
+/// The livery as sRGB from 0 to 1, then the finish of the cars. Each draw carries its own paint.
 @export("mq_colors")
 pub fn mq_colors(g: Game, mut out: [f32]) {
-    for (i, hex) in [(0u64, PAINT_HEX[shown(g).color]), (3, PAINT_HEX[g.livery])] {
-        out[i] = ((hex >> 16) & 255).to_f32() / 255.0
-        out[i + 1] = ((hex >> 8) & 255).to_f32() / 255.0
-        out[i + 2] = (hex & 255).to_f32() / 255.0
-    }
-    out[6] = shown(g).finish.to_f32()
+    let hex = PAINT_HEX[g.livery]
+    out[0] = ((hex >> 16) & 255).to_f32() / 255.0
+    out[1] = ((hex >> 8) & 255).to_f32() / 255.0
+    out[2] = (hex & 255).to_f32() / 255.0
+    out[3] = shown(g).finish.to_f32()
 }
