@@ -219,6 +219,36 @@ test "new makers start beside healthy rivals, once each" {
     assert came >= 3
 }
 
+priv fn palette(y: f64) -> u64 {
+    let n: u64 = 0
+    for c in 0..PAINTS.len() { if paint_open(c, y) { n += 1 } }
+    n
+}
+
+test "the paint shop follows the times" {
+    assert palette(1908.0) == 2 && finishes(1908.0) == 1
+    assert palette(1924.0) > palette(1923.9) && finishes(1924.0) == 2
+    // Pastels and earth colours pass out of fashion.
+    assert paint_open(9, 1955.0) && !paint_open(9, 1970.0)
+    assert paint_open(14, 1975.0) && !paint_open(14, 1990.0)
+    assert finishes(2007.0) == FINISH.len()
+    assert !paint_open(PAINTS.len(), 1960.0)
+}
+
+test "only paint on sale can go on the drawing board" {
+    let g = Game { livery: 1 }
+    let _ = act(mut g, OP_START, 7, 0)
+    // Cherry can be the company colour in 1908, but not a car's.
+    assert g.livery == 1 && g.draft.color == 0
+    let _ = act(mut g, OP_DRAFT, 4, 1)
+    let _ = act(mut g, OP_DRAFT, 11, 1)
+    assert g.draft.color == 0 && g.draft.finish == 0
+    g.turn = 192
+    let _ = act(mut g, OP_DRAFT, 4, 1)
+    let _ = act(mut g, OP_DRAFT, 11, 1)
+    assert g.draft.color == 1 && g.draft.finish == GLOSS
+}
+
 test "losses in the past year are set against tax" {
     let y = 1960.0
     let g = new_game(3, 1)

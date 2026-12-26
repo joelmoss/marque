@@ -21,7 +21,7 @@ pub const PAYOUT: f64 = 0.05
 /// First year of dividends. Until then the owners let a young company keep what it earns.
 pub const PAYOUT_FROM: f64 = 1920.0
 /// Bumped whenever `Game` changes shape, so an old save is refused instead of misread.
-pub const SAVE_VERSION: u32 = 5
+pub const SAVE_VERSION: u32 = 6
 
 /// What the player chooses on the drawing board. `tech` is a level per research field.
 @repr(C) @derive(Copy, Eq)
@@ -31,6 +31,7 @@ pub struct Design {
     pub mid: u8 = 1
     pub rear: u8 = 1
     pub color: u8 = 0
+    pub finish: u8 = 0
     pub tech: [u8; 6] = [0, 0, 0, 0, 0, 0]
 }
 
@@ -279,6 +280,29 @@ const MATTERS: [[f64; 7]; 4] = [
 ]
 const KIND_COST: [f64; 4] = [1.0, 1.15, 1.1, 0.72]
 
+/// The years each colour in `PAINTS` is offered. Early paint came in dark shades or none; quick
+/// lacquer opened up the palette, and later colours came and went with fashion.
+const PAINT_FROM: [f64; 19] = [
+    1908.0, 1924.0, 1908.0, 1924.0, 1924.0, 1912.0, 1934.0, 1926.0, 1950.0, 1950.0,
+    1950.0, 1950.0, 1962.0, 1969.0, 1969.0, 1969.0, 1984.0, 1988.0, 1996.0,
+]
+const PAINT_TO: [f64; 19] = [
+    9999.0, 9999.0, 9999.0, 9999.0, 9999.0, 9999.0, 9999.0, 9999.0, 1968.0, 1964.0,
+    1964.0, 9999.0, 1986.0, 1984.0, 1982.0, 1985.0, 9999.0, 2001.0, 9999.0,
+]
+/// The first year of each finish in `FINISH`, in order.
+const FINISH_FROM: [f64; 5] = [1908.0, 1924.0, 1934.0, 1988.0, 2003.0]
+pub const GLOSS: u8 = 1
+
+pub fn paint_open(color: u64, y: f64) -> bool { color < PAINT_FROM.len() && y >= PAINT_FROM[color] && y < PAINT_TO[color] }
+
+/// How many finishes the paint shop can do.
+pub fn finishes(y: f64) -> u64 {
+    let n: u64 = 0
+    for from in FINISH_FROM { if y >= from { n += 1 } }
+    n
+}
+
 /// Compacts arrive with streamlined bodies.
 pub fn kind_open(kind: u8, body: u8) -> bool { kind != 3 || body >= 2 }
 
@@ -445,7 +469,7 @@ pub fn new_game(seed: u32, level: u8) -> Game {
         g.rivals[r].stage = TRADING
         g.lands[0].rivals[r] = (2 + r).to_u8()
         for k in 0..KINDS {
-            g.rivals[r].models[k] = Design { kind: k.to_u8(), color: ((r * 3 + k * 2 + 1) % 8).to_u8(), mid: if k == 0 { 0 } else { 1 } }
+            g.rivals[r].models[k] = Design { kind: k.to_u8(), mid: if k == 0 { 0 } else { 1 } }
         }
     }
     g.lands[1].rivals[0] = 1
@@ -484,7 +508,8 @@ pub const NEWS_RIVAL_BUST: u8 = 11
 pub const NEWS_NEWCOMER: u8 = 12
 
 /// Turning points, by the first month they apply to.
-const HISTORY: [(u32, u8); 13] = [
+const HISTORY: [(u32, u8); 19] = [
+    (192, 33), (312, 34), (504, 35), (732, 36), (960, 37), (1140, 38),
     (80, 20), (112, 21), (131, 22), (144, 32), (262, 23), (304, 24), (381, 25),
     (410, 26), (453, 27), (467, 28), (790, 29), (856, 30), (876, 31),
 ]
@@ -838,7 +863,6 @@ fn rival_aim(g: Game, r: u64, field: u64, y: f64) -> f64 {
 fn restyle(mut g: Game, r: u64, k: u64) {
     let d = Design { kind: k.to_u8() }
     for f in 0..FIELDS { d.tech[f] = g.rivals[r].tech[f].to_u8() }
-    d.color = (roll(mut g) * 8.0).to_u8()
     d.front = (roll(mut g) * 3.0).to_u8()
     d.mid = if d.tech[1] == 0 || k == 1 { 0 } else { 1 + (roll(mut g) * 2.0).to_u8() }
     d.rear = (roll(mut g) * 3.0).to_u8()

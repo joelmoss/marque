@@ -50,7 +50,8 @@ The whole game is one flat struct, so a save is a copy of its bytes. Raise `SAVE
 blood test        # bots play the game to check it can be won and lost
 ```
 
-`tools/gallery.html` draws every body type in every era. Copy it into `dist/` and open `/gallery.html#kinds`.
+`tools/gallery.html` draws every body type in every era. Copy it into `dist/` and open `/gallery.html#kinds`, or
+`/gallery.html#paint` for every colour in every finish.
 
 ## Not in the prototype
 

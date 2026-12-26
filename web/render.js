@@ -124,6 +124,7 @@ export function createRenderer(canvas) {
       gl.uniformMatrix4fv(u.uLight, false, f.subarray(16, 32))
       gl.uniform3fv(u.uPaint, state.colors.subarray(0, 3))
       gl.uniform3fv(u.uLivery, state.colors.subarray(3, 6))
+      gl.uniform1i(u.uFinish, state.colors[6])
       gl.uniform4f(u.uFoot, f[42], f[43], f[44], 0)
       gl.uniform2f(u.uView, size.w, size.h)
       gl.uniform1i(u.uShadow, 0)

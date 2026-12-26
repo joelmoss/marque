@@ -21,8 +21,17 @@ pub const RIVAL: [str; 9] = ["Halloran", "Crown and Pike", "Aurelia", "Norland",
 const CHANCE: [str; 4] = ["Car sales are climbing and a new maker wants a share", "New technology lets a new maker into the trade", "Dear fuel gives a new maker its chance", "A new maker sees room in the trade"]
 pub const MEDIUM: [str; 5] = ["Newspapers", "Billboards", "Magazines", "Radio", "Television"]
 pub const MONTH: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
-pub const PAINTS: [str; 8] = ["Black", "Cherry", "Bottle green", "Royal blue", "Cream", "Claret", "Silver", "Mustard"]
-pub const PAINT_HEX: [u32; 8] = [0x191B1D, 0xB2221C, 0x17503A, 0x1C4486, 0xE6DCC0, 0x64142A, 0xAAB2B6, 0xDDA21E]
+/// The first `LIVERIES` can also be the company colour.
+pub const PAINTS: [str; 19] = [
+    "Black", "Cherry", "Bottle green", "Royal blue", "Cream", "Claret", "Silver", "Mustard", "Sky blue", "Mint",
+    "Coral", "White", "Bronze", "Burnt orange", "Avocado", "Chocolate", "Graphite", "Teal", "Champagne",
+]
+pub const PAINT_HEX: [u32; 19] = [
+    0x191B1D, 0xB2221C, 0x17503A, 0x1C4486, 0xE6DCC0, 0x64142A, 0xAAB2B6, 0xDDA21E, 0x93C1D6, 0xA6D2BC,
+    0xE58A74, 0xF1F1EC, 0x8A6638, 0xCB5418, 0x6F7430, 0x4A2C1C, 0x484D52, 0x0E5F68, 0xC9B796,
+]
+pub const LIVERIES: u64 = 8
+pub const FINISH: [str; 5] = ["Brushed varnish", "Gloss", "Metallic", "Pearl", "Matte"]
 
 pub fn model_name(m: Model) -> str {
     let n = m.serial.to_u32()
@@ -107,12 +116,18 @@ pub fn news_text(g: Game, n: News) -> str {
         29 => "Oil embargo. Drivers want economy above everything."
         30 => "A second oil shock. Thrifty cars sell again."
         32 => "Shareholders want a return. From this month they take a share of your spare cash."
+        33 => "Quick-drying lacquer is here. Cars can shine, and they need not be dark any more."
+        34 => "Paint makers mix in metal flakes. Cars can now have a metallic finish, or be plain silver."
+        35 => "Pastel cars are the fashion: sky blue, mint and coral."
+        36 => "Earth colours are in: burnt orange, avocado and chocolate."
+        37 => "Pearl paint shifts its colour with the light. Teal is the shade to be seen in."
+        38 => "Shine is out for some. Matte paint is the new luxury."
         _ => "Fuel prices ease and demand recovers."
     }
 }
 
 /// News that should stop the calendar when months are running by themselves.
-pub fn is_big(n: News) -> bool { n.code != NEWS_RIVAL_MODEL && n.code != NEWS_SOLD_OUT && n.code != NEWS_STRIKE_OVER }
+pub fn is_big(n: News) -> bool { n.code != NEWS_RIVAL_MODEL && n.code != NEWS_SOLD_OUT && n.code != NEWS_STRIKE_OVER && n.code < 33 }
 
 fn kind_word(k: u8) -> str { match k { 0 => "saloon", 1 => "roadster", 2 => "truck", _ => "compact" } }
 

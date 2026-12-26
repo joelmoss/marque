@@ -25,7 +25,7 @@ void main(){ if(vMat==21||vMat==11||vMat==12||vMat==25) discard; }`
 
 export const MESH_FS = COMMON + `
 in vec3 vP, vN; flat in int vMat; in float vAux; flat in vec3 vLand; flat in int vTile;
-uniform vec3 uEye, uSun, uPaint, uLivery; uniform mat4 uLight; uniform float uTime; uniform int uScene;
+uniform vec3 uEye, uSun, uPaint, uLivery; uniform mat4 uLight; uniform float uTime; uniform int uScene, uFinish;
 const vec3 TINT[8]=vec3[8](vec3(.235,.330,.170),vec3(.330,.345,.175),vec3(.200,.330,.215),vec3(.365,.330,.190),vec3(.255,.325,.225),vec3(.400,.330,.165),vec3(.275,.350,.160),vec3(.345,.315,.215));
 uniform vec4 uFoot; uniform vec2 uView; uniform sampler2DShadow uShadow; uniform sampler2D uMirrorTex;
 out vec4 o;
@@ -89,10 +89,18 @@ float under(vec2 p){
 void main(){
   vec3 V=normalize(uEye-vP), N=normalize(vN); if(dot(N,V)<0.) N=-N;
   float dist=length(uEye-vP);
-  vec3 base=vec3(.5), glow=vec3(0); float metal=0., rough=.6, coat=0., ao=1., spec=1.;
+  vec3 base=vec3(.5), glow=vec3(0); float metal=0., rough=.6, coat=0., haze=.02, ao=1., spec=1.;
   float grime=noise(vP.xz*.9+vP.y*1.7);
   int m=vMat;
-  if(m==0){ base=lin(uPaint); rough=.42; coat=1.; }
+  if(m==0){ base=lin(uPaint); rough=.42; coat=1.; float face=max(dot(N,V),0.);
+    if(uFinish==0){ // varnish: brush marks and a soft, uneven shine
+      base*=.86+.2*noise(vec2(vP.x*2.2+vP.z*2.,vP.y*70.+vP.z*24.)); rough=.6; coat=.4; haze=.45; }
+    else if(uFinish==2){ // flakes lie flat, so the colour is brightest seen square on
+      base=(base+.018)*mix(.62,1.5,face*face); metal=.6; rough=.36;
+      if(uScene==1){ vec3 q=vP*300.; float seen=clamp(1.4-length(fwidth(q))*.55,0.,1.); vec3 c=floor(q); base*=1.+seen*(h21(c.xy+c.z*7.3)-.45)*1.3; } }
+    else if(uFinish==3){ // pearl: a second colour at the edges
+      vec3 edge=mix(mix(base,base.brg,.2),vec3(.62,.60,.72),.16); base=mix(edge,base*1.1+.01,smoothstep(.05,.6,face)); metal=.25; rough=.3; }
+    else if(uFinish==4){ rough=.62; coat=0.; spec=.8; } }
   else if(m==1){ base=vec3(.86,.87,.88); metal=1.; rough=.07; }
   else if(m==2){ base=vec3(.012,.016,.017); rough=.05; coat=1.; if(uScene==0){ base=vec3(.05,.09,.10);} }
   else if(m==3){ base=vec3(.018); rough=.82; spec=.5; }
@@ -159,7 +167,7 @@ void main(){
   vec3 c=base*(1.-metal)*(sun*nl*sh/PI*1.35+ambient(N)*ao);
   c+=sun*nl*sh*Fs*min(ggx(N,H,max(rough,.12)),24.)*.25;
   c+=sky(R,rough)*F*mix(ao,1.,metal*.4)*(metal>0.?1.:spec);
-  if(coat>0.){ float fc=.04+.96*pow(1.-nv,5.); c=c*(1.-fc*coat)+sky(R,.02)*fc*coat*mix(ao,1.,.3); c+=sun*nl*sh*min(ggx(N,H,.10),40.)*.05*coat; }
+  if(coat>0.){ float fc=.04+.96*pow(1.-nv,5.); c=c*(1.-fc*coat)+sky(R,haze)*fc*coat*mix(ao,1.,.3); c+=sun*nl*sh*min(ggx(N,H,.08+haze),40.)*.05*coat; }
   c+=glow;
   if(uScene==0){ float f=1.-exp(-pow(max(dist-length(uEye)*1.12,0.)/260.,1.5)); f=max(f,smoothstep(150.,390.,length(vP.xz))); c=mix(c,HAZE0,f); }
   if(uScene==2){ float f=1.-exp(-pow(max(dist-10.,0.)/120.,1.6)); c=mix(c,HAZE2,f); }
