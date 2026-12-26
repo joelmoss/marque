@@ -1,0 +1,127 @@
+/// The menu: saved games and settings. It is a page like any other, whose deeds the desktop game
+/// carries out itself. They count from `OWN` up, clear of the rules' own.
+namespace marque.app
+
+const OWN: u32 = 40
+const OP_RESUME: u32 = 40
+const OP_KEEP: u32 = 41
+const OP_FETCH: u32 = 42
+const OP_FULL: u32 = 43
+const OP_SIZE: u32 = 44
+const OP_STILL: u32 = 45
+const OP_VOLUME: u32 = 46
+const OP_LEAVE: u32 = 47
+const OP_QUIT: u32 = 48
+const OP_MENU: u32 = 49
+
+/// Saved games the player keeps by hand.
+const KEEPS: u64 = 3
+/// How much larger than usual everything can be drawn, as percentages.
+const SIZES: [u32; 4] = [100, 115, 130, 150]
+
+@derive(Copy, Eq)
+pub struct Settings {
+    pub full: bool = false
+    /// Which of `SIZES`.
+    pub size: u8 = 0
+    /// Leaves out camera swings, traffic and everything else that moves by itself.
+    pub still: bool = false
+    /// From 0 to 10.
+    pub volume: u8 = 7
+}
+
+/// What a saved game's button says about it, or nothing where there is none.
+pub struct Saves { pub auto: str, pub slots: Vec<str> }
+
+pub fn menu_page(g: marque.Game, s: Settings, saves: Saves, told: str) -> marque.Page {
+    let p = marque.Page.new()
+    p.open(.Panel)
+    p.heading("Menu")
+    if told != "" { p.add(.Say { voice: .Sum, before: "", strong: told.clone(), after: "" }) }
+    p.open(.Row)
+    p.button(.Main, OP_RESUME, 0, 0, true, if g.phase == 0 { "Back" } else { "Back to work" })
+    if g.phase != 0 { p.button(.Normal, OP_LEAVE, 0, 0, true, "Title screen") }
+    p.button(.Quiet, OP_QUIT, 0, 0, true, "Quit")
+    p.close(.Row)
+
+    p.sub("Saved games")
+    for i in 0..KEEPS {
+        let has = saves.slots[i] != ""
+        p.open(.Facts)
+        p.fact("Slot ${i + 1}", if has { saves.slots[i].clone() } else { "Empty" })
+        p.close(.Facts)
+        p.open(.Row)
+        if g.phase == 1 { p.button(.Normal, OP_KEEP, i.to_i32(), 0, true, if has { "Save over it" } else { "Save here" }) }
+        p.button(.Normal, OP_FETCH, i.to_i32(), 0, has, "Load")
+        p.close(.Row)
+    }
+    p.note("The game you are playing is also saved by itself after every action.")
+
+    p.sub("Settings")
+    p.add(.Pick { legend: "Window", name: "full", cars: false })
+    for (i, name) in [(0i32, "In a window"), (1, "Full screen")] { p.add(.PickOne { label: name.clone(), deed: marque.Deed { op: OP_FULL, a: i }, picked: s.full == (i == 1), on: true }) }
+    p.add(.PickEnd)
+    p.add(.Pick { legend: "Text and buttons", name: "size", cars: false })
+    for i in 0..SIZES.len() { p.add(.PickOne { label: "${SIZES[i]}%", deed: marque.Deed { op: OP_SIZE, a: i.to_i32() }, picked: s.size.to_u64() == i, on: true }) }
+    p.add(.PickEnd)
+    p.add(.Pick { legend: "Movement in the picture", name: "still", cars: false })
+    for (i, name) in [(0i32, "Full"), (1, "Reduced")] { p.add(.PickOne { label: name.clone(), deed: marque.Deed { op: OP_STILL, a: i }, picked: s.still == (i == 1), on: true }) }
+    p.add(.PickEnd)
+    p.slider("Sound", if s.volume == 0 { "Off" } else { "${s.volume.to_u32() * 10}%" }, OP_VOLUME, 0, 0, 10, 1, s.volume.to_i64())
+    p.close(.Panel)
+    p
+}
+
+// ---- Files --------------------------------------------------------------------------------------
+
+// A saved game is the game's own bytes, the same ones the browser version keeps.
+
+fn file_of(slot: Option<u64>) -> str { if slot is .Some(i) { "slot-${i + 1}.marque" } else { "current.marque" } }
+
+fn read_game(folder: str, slot: Option<u64>) -> Option<marque.Game> needs { Win, std.sys.Fs } {
+    let bytes: Vec<u8> = try { std.sys.Fs.read("$folder${file_of(slot)}")? } catch { _ => return .None }
+    if bytes.len() != std.mem.size_of<marque.Game>() { return .None }
+    let version = bytes[0].to_u32() | (bytes[1].to_u32() << 8) | (bytes[2].to_u32() << 16) | (bytes[3].to_u32() << 24)
+    if version != marque.SAVE_VERSION { return .None }
+    let g = marque.Game {}
+    Win.restore(mut g, bytes.view_of())
+    .Some(g)
+}
+
+/// Writes to one side and then swaps, so a crash never leaves half a game.
+fn write_game(folder: str, slot: Option<u64>, g: marque.Game) -> bool needs { Win, std.sys.Fs } {
+    if folder == "" { return false }
+    let bytes: Vec<u8> = Vec.with_capacity(std.mem.size_of<marque.Game>())
+    for _ in 0..std.mem.size_of<marque.Game>() { bytes.push(0) }
+    Win.bytes(g, mut bytes)
+    try { std.sys.Fs.write_atomic("$folder${file_of(slot)}", bytes.view_of())?; true } catch { _ => false }
+}
+
+fn about(g: Option<marque.Game>) -> str { if g is .Some(it) { "${marque.firm_name(it)}, ${marque.date(it.turn)}" } else { "" } }
+
+fn read_saves(folder: str) -> Saves needs { Win, std.sys.Fs } {
+    let slots: Vec<str> = []
+    for i in 0..KEEPS { slots.push(about(read_game(folder, .Some(i)))) }
+    Saves { auto: about(read_game(folder, .None)), slots: move slots }
+}
+
+fn read_settings(folder: str) -> Settings needs { std.sys.Fs } {
+    let s = Settings {}
+    let text = try { std.sys.Fs.read_text("${folder}settings.txt")? } catch { _ => return s }
+    for line in std.text.split(text, "\n") {
+        let kv = std.text.split(line, "=")
+        if kv.len() != 2 { continue }
+        let v = std.num.parse_u8(kv[1]) ?? continue
+        if kv[0] == "full" { s.full = v == 1 }
+        if kv[0] == "size" && v.to_u64() < SIZES.len() { s.size = v }
+        if kv[0] == "still" { s.still = v == 1 }
+        if kv[0] == "volume" { s.volume = std.num.min(v, 10) }
+    }
+    s
+}
+
+fn write_settings(folder: str, s: Settings) needs { std.sys.Fs } {
+    if folder == "" { return }
+    let text = "full=${if s.full { "1" } else { "0" }}\nsize=${s.size}\nstill=${if s.still { "1" } else { "0" }}\nvolume=${s.volume}\n"
+    let _ = try { std.sys.Fs.write_atomic("${folder}settings.txt", text)?; true } catch { _ => false }
+}

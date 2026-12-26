@@ -1,0 +1,52 @@
+/// Sounds, made from sums of fading tones rather than recordings.
+namespace marque.app
+
+const RATE: f32 = 48000.0
+
+@derive(Copy, Eq)
+pub enum Noise { Press, Month, Good, Bad, Built, Ruin }
+
+/// One tone: when it starts and how long it takes to fade, in seconds, its pitch and its loudness.
+@derive(Copy)
+struct Tone { at: f32, fade: f32, pitch: f32, loud: f32 }
+
+fn tones(n: Noise) -> Vec<Tone> {
+    match n {
+        // A soft wooden tap.
+        .Press => [Tone { at: 0.0, fade: 0.018, pitch: 620.0, loud: 0.16 }, Tone { at: 0.0, fade: 0.009, pitch: 1710.0, loud: 0.07 }]
+        // A works bell, whose overtones are not in tune with each other.
+        .Month => [
+            Tone { at: 0.0, fade: 0.42, pitch: 523.0, loud: 0.11 }, Tone { at: 0.0, fade: 0.24, pitch: 1252.0, loud: 0.06 },
+            Tone { at: 0.0, fade: 0.11, pitch: 2094.0, loud: 0.04 },
+        ]
+        .Good => [Tone { at: 0.0, fade: 0.2, pitch: 659.0, loud: 0.1 }, Tone { at: 0.1, fade: 0.3, pitch: 880.0, loud: 0.1 }]
+        .Bad => [Tone { at: 0.0, fade: 0.24, pitch: 233.0, loud: 0.17 }, Tone { at: 0.14, fade: 0.36, pitch: 196.0, loud: 0.17 }]
+        // A hammer on steel, twice.
+        .Built => [
+            Tone { at: 0.0, fade: 0.05, pitch: 940.0, loud: 0.14 }, Tone { at: 0.0, fade: 0.09, pitch: 2630.0, loud: 0.05 },
+            Tone { at: 0.16, fade: 0.05, pitch: 940.0, loud: 0.14 }, Tone { at: 0.16, fade: 0.12, pitch: 2630.0, loud: 0.05 },
+        ]
+        .Ruin => [Tone { at: 0.0, fade: 0.5, pitch: 220.0, loud: 0.16 }, Tone { at: 0.3, fade: 0.6, pitch: 185.0, loud: 0.16 }, Tone { at: 0.6, fade: 1.1, pitch: 147.0, loud: 0.18 }]
+    }
+}
+
+pub fn sound(n: Noise, volume: u8) needs { Win } {
+    if volume == 0 { return }
+    let list = tones(n)
+    let long: f32 = 0.0
+    for t in list { long = std.f32.max(long, t.at + t.fade * 5.0) }
+    let count = (long * RATE).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(count)
+    let gain = volume.to_f32() / 10.0
+    for i in 0..count {
+        let now = i.to_f32() / RATE
+        let sum: f32 = 0.0
+        for t in list {
+            let since = now - t.at
+            // Two thousandths of a second to start in, which keeps it from clicking.
+            if since > 0.0 { sum += std.f32.sin(since * t.pitch * std.f32.TAU) * std.f32.exp(0.0 - since / t.fade) * t.loud * std.f32.min(since * 500.0, 1.0) }
+        }
+        out.push(sum * gain)
+    }
+    Win.sound(out.view_of())
+}

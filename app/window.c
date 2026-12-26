@@ -10,6 +10,7 @@
 static SDL_Window *window;
 static SDL_MetalView metal;
 static SDL_Gamepad *pad;
+static SDL_AudioStream *speaker;
 static char typed[256];
 
 // A hidden window never takes the screen or the focus, so the game can be checked while you work.
@@ -22,6 +23,12 @@ uint32_t mq_win_open(const uint8_t *title, size_t n, uint32_t w, uint32_t h, uin
     SDL_SetHint(SDL_HINT_APP_NAME, name);
     if (hidden) SDL_SetHint(SDL_HINT_MAC_BACKGROUND_APP, "1");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return 0;
+    // The game is just as playable on a machine with nothing to hear it on.
+    if (!hidden && SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        SDL_AudioSpec spec = { SDL_AUDIO_F32, 1, 48000 };
+        speaker = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+        if (speaker) SDL_ResumeAudioStreamDevice(speaker);
+    }
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (hidden ? SDL_WINDOW_HIDDEN : 0);
 #ifdef __APPLE__
     flags |= SDL_WINDOW_METAL;
@@ -146,7 +153,19 @@ size_t mq_win_folder(uint8_t *out, size_t cap) {
     return n;
 }
 
+// Plays samples at 48,000 a second in place of any still playing.
+void mq_win_sound(const float *samples, size_t n) {
+    if (!speaker) return;
+    SDL_ClearAudioStream(speaker);
+    SDL_PutAudioStreamData(speaker, samples, (int)(n * sizeof *samples));
+}
+
+// A game to its bytes and back, for saving. Blood checks that they are the right ones.
+void mq_win_bytes(const void *game, uint8_t *out, size_t n) { memcpy(out, game, n); }
+void mq_win_restore(void *game, const uint8_t *from, size_t n) { memcpy(game, from, n); }
+
 void mq_win_close(void) {
+    if (speaker) { SDL_DestroyAudioStream(speaker); speaker = NULL; }
     if (metal) { SDL_Metal_DestroyView(metal); metal = NULL; }
     if (window) { SDL_DestroyWindow(window); window = NULL; }
     SDL_Quit();

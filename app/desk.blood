@@ -64,10 +64,6 @@ pub struct Zone {
     place: u64
 }
 
-/// Something only the window's loop can do.
-@derive(Copy, Eq)
-pub enum Ask { Nothing, Start, Continue, Fullscreen, Quit }
-
 pub struct Desk {
     pub zones: Vec<Zone>
     pub focus: u64 = 0
@@ -87,7 +83,13 @@ pub struct Desk {
     list: u64 = 0
     pub running: bool = false
     caret: u64 = 0
-    pub ask: Ask = .Nothing
+    /// Deeds for the window's loop to carry out, from the menu and the title.
+    pub orders: Vec<marque.Deed>
+    /// Whether the menu is up, in place of the game's own page.
+    pub menu: bool = false
+    /// Whether the game has moved on since it was last saved.
+    pub changed: bool = false
+    pub noise: Option<Noise> = .None
     /// Which headlines are up, and for how long.
     turn: u32 = 0
     since: f32 = 0.0
@@ -104,7 +106,17 @@ pub struct Desk {
 @derive(Copy, Eq)
 enum After { Other, Heading, Paragraph }
 
-pub fn Desk.new() -> Desk { Desk { zones: [] } }
+pub fn Desk.new() -> Desk { Desk { zones: [], orders: [] } }
+
+/// Starts again from the top of a new page.
+pub fn Desk.turn_page(mut d: Desk) {
+    d.scroll = 0.0
+    d.aim = 0.0
+    d.focus = 0
+    d.list = 0
+}
+
+pub fn Desk.order(mut d: Desk, op: u32, a: i32 = 0) { d.orders.push(marque.Deed { op: op, a: a }) }
 
 fn holds(a: Area, x: f32, y: f32) -> bool { x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h }
 
@@ -136,16 +148,32 @@ fn Desk.under(d: Desk) -> Option<u64> {
 }
 
 fn Desk.perform(mut d: Desk, mut g: marque.Game, deed: marque.Deed) {
+    if deed.op >= OWN {
+        // A slider's value comes second, where a button's comes first.
+        d.order(deed.op, if deed.op == OP_VOLUME { deed.b } else { deed.a })
+        return
+    }
     let screen = g.screen
     let phase = g.phase
+    let cash = g.cash
     let stop = marque.act(mut g, deed.op, deed.a, deed.b)
     if stop != 0 { d.running = false }
-    if g.screen != screen || g.phase != phase {
-        d.scroll = 0.0
-        d.aim = 0.0
-        d.focus = 0
-        d.list = 0
+    d.changed = true
+    let built = deed.op == marque.OP_BUILD || deed.op == marque.OP_LAUNCH || (deed.op == marque.OP_FACTORY && deed.b > 0 && g.cash != cash)
+    if deed.op == marque.OP_END { d.noise = .Some(month_noise(g, stop != 0)) } else if built { d.noise = .Some(.Built) } else if d.held == 0 || g.screen != screen { d.noise = .Some(.Press) }
+    if d.menu && deed.op == marque.OP_SCREEN { d.order(OP_RESUME) }
+    if g.screen != screen || g.phase != phase { d.turn_page() }
+}
+
+/// How the month went, for the ear.
+fn month_noise(g: marque.Game, stopped: bool) -> Noise {
+    if g.phase == 2 { return .Ruin }
+    if !stopped { return .Month }
+    for i in 0..g.news_len.to_u64() {
+        let c = g.news[i].code
+        if c == marque.NEWS_STRIKE || c == marque.NEWS_RECALL || c == marque.NEWS_RED || c == 23 || c == 25 || c == 26 || c == 29 || c == 30 { return .Bad }
     }
+    .Good
 }
 
 /// Presses the zone at `i`.
@@ -162,8 +190,8 @@ fn Desk.press(mut d: Desk, mut g: marque.Game, i: u64) {
             d.perform(mut g, deed)
         }
         .Type => d.caret = marque.firm_length(g)
-        .Start => d.ask = .Start
-        .Continue => d.ask = .Continue
+        .Start => d.order(marque.OP_START)
+        .Continue => d.order(marque.OP_NOTICE)
         .Run => d.running = !d.running
         .Slide {..} => {}
     }
@@ -276,16 +304,16 @@ fn Desk.go(mut d: Desk, mut g: marque.Game, screen: i32) { if g.phase == 1 { d.p
 pub fn Desk.key(mut d: Desk, mut g: marque.Game, key: u32, mods: u32, again: bool) {
     let command = (mods & (M_COMMAND | M_CTRL)) != 0
     if key == K_F11 || (command && key == 'f') {
-        if !again { d.ask = .Fullscreen }
+        if !again { d.order(OP_FULL, -1) }
         return
     }
-    if command && key == 'q' { d.ask = .Quit; return }
+    if command && key == 'q' { d.order(OP_QUIT); return }
     if key == K_TAB { d.step((mods & M_SHIFT) != 0); return }
     if key == K_ESCAPE {
         if d.list != 0 {
             d.focus = d.list
             d.list = 0
-        } else { d.focus = 0 }
+        } else if d.menu { d.order(OP_RESUME) } else if d.focus != 0 { d.focus = 0 } else { d.order(OP_MENU) }
         d.running = false
         return
     }
@@ -314,7 +342,7 @@ pub fn Desk.key(mut d: Desk, mut g: marque.Game, key: u32, mods: u32, again: boo
     match key {
         K_RETURN => if d.find(d.focus) is .Some(i) { if !again { d.press(mut g, i) } }
         K_SPACE => if !again {
-            if d.ring && d.find(d.focus) is .Some(i) { d.press(mut g, i) } else { d.end_month(mut g) }
+            if d.ring && d.find(d.focus) is .Some(i) { d.press(mut g, i) } else if !d.menu { d.end_month(mut g) }
         }
         K_LEFT => { d.ring = true; let _ = d.nudge(mut g, -1) }
         K_RIGHT => { d.ring = true; let _ = d.nudge(mut g, 1) }
@@ -343,7 +371,8 @@ pub fn Desk.pad(mut d: Desk, mut g: marque.Game, button: u32) {
     match button {
         0 => if d.find(d.focus) is .Some(i) { d.press(mut g, i) } else { d.step(false) }
         1 => d.key(mut g, K_ESCAPE, 0, false)
-        6 => if g.phase == 1 { d.end_month(mut g) }
+        3 => if !d.menu { d.end_month(mut g) }
+        6 => d.order(if d.menu { OP_RESUME } else { OP_MENU })
         9 => d.go(mut g, (g.screen.to_i32() + 6) % 7)
         10 => d.go(mut g, (g.screen.to_i32() + 1) % 7)
         11 => d.step(true)
@@ -841,8 +870,8 @@ fn Desk.pick(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, legend: str,
     end + 1
 }
 
-/// Whether the window is too small for names on the map.
-fn Desk.tight(d: Desk) -> bool { d.stage.w < 560.0 }
+/// Whether the window is too small for names on the map, which would cover each other.
+fn Desk.tight(d: Desk) -> bool { d.stage.w < 860.0 }
 
 fn Desk.choose(mut d: Desk, mut k: Ink, page: marque.Page, from: u64, label: str, op: u32, a: Option<i32>, narrow: bool, x: f32, w: f32) -> u64 needs { Gpu } {
     let end = from
@@ -965,6 +994,15 @@ fn bar(mut d: Desk, mut k: Ink, b: marque.Bar, w: f32) needs { Gpu } {
         d.zone(id, month, .Do { deed: marque.Deed { op: marque.OP_END } }, true, .Button, "End month")
         end = run.x
     }
+    {
+        let a = Area { x: end - 10.0 - 72.0, y: 10.0, w: 72.0, h: 44.0 }
+        let id = id_of(IN_BAR, OP_MENU, 0, 0)
+        k.box(a, if d.is_hot(a) || d.menu { C_LIT } else { NOTHING }, 8.0)
+        let _ = d.label(mut k, a.x + 36.0, 11.0, 44.0, "Menu", BODY, SEMIBOLD, 0xEAF2EAFF, 0.5)
+        d.ring_round(mut k, id, Area { x: a.x + 2.0, y: 12.0, w: 68.0, h: 40.0 }, 8.0)
+        d.zone(id, a, .Do { deed: marque.Deed { op: if d.menu { OP_RESUME } else { OP_MENU } } }, true, .Button, "Menu")
+        end = a.x
+    }
     let x = firm + 28.0
     let sign = if b.profit >= 0.5 { "+" } else { "" }
     for (name, value, bad) in [("Cash", marque.money(b.cash), marque.is_loss(b.cash)), ("Last month", "$sign${marque.money(b.profit)}", marque.is_loss(b.profit)), ("World share", marque.percent(b.share), false)] {
@@ -981,7 +1019,7 @@ fn dock(mut d: Desk, mut k: Ink, screen: u8, room: f32, h: f32, slim: bool) -> f
     // Names go when seven of them no longer fit.
     let each: f32 = if slim { 54.0 } else if room < 7.0 * 98.0 + 30.0 { 76.0 } else { 96.0 }
     let named = !slim && room >= 7.0 * 78.0 + 20.0
-    let cell: f32 = if named { each } else { 54.0 }
+    let cell: f32 = if named { each } else { std.f32.min(54.0, (room - GAP - 24.0) / 7.0) }
     let tall: f32 = if named { 58.0 } else { 48.0 }
     let w = cell * 7.0 + 24.0
     let x = std.f32.max((room - w) / 2.0, GAP / 2.0)
@@ -1019,9 +1057,11 @@ fn pins(mut d: Desk, mut k: Ink, g: marque.Game, p: Picture, w: f32, h: f32) nee
             let deed = if map { marque.Deed { op: marque.OP_LAND, a: i.to_i32() } } else { marque.Deed { op: marque.OP_SCREEN, a: i.to_i32() + 1 } }
             let id = id_of(IN_PICTURE, deed.op, deed.a, 0)
             let name = if map { marque.PLACE[i] } else { marque.PIN[i + 1] }
+            // A dot says its name while the pointer or the keys are on it.
             let share = if map && g.lands[i].offices > 0 { marque.percent(g.lands[i].share) } else { "" }
-            if map && d.tight() && !chosen {
-                let a = Area { x: x - 15.0, y: y - 15.0, w: 30.0, h: 30.0 }
+            let dot = Area { x: x - 15.0, y: y - 15.0, w: 30.0, h: 30.0 }
+            if map && d.tight() && !chosen && !d.is_hot(dot) && !(d.ring && d.focus == id) {
+                let a = dot
                 k.box(Area { x: x - 6.0, y: y - 6.0, w: 12.0, h: 12.0 }, if d.is_hot(a) { C_AMBER } else { C_PANEL }, 6.0, C_DEEP, 2.0)
                 d.ring_round(mut k, id, Area { x: x - 6.0, y: y - 6.0, w: 12.0, h: 12.0 }, 6.0)
                 d.zone(id, a, .Do { deed: deed }, true, .Button, name.clone(), share.clone())
@@ -1063,7 +1103,7 @@ fn wire(mut d: Desk, mut k: Ink, g: marque.Game, room: f32, still: bool) needs {
 }
 
 /// Lays out and draws everything over the picture. The window is `w` by `h` points.
-pub fn Desk.draw(mut d: Desk, mut k: Ink, g: marque.Game, p: Picture, w: f32, h: f32, dt: f32, still: bool) needs { Gpu } {
+pub fn Desk.draw(mut d: Desk, mut k: Ink, g: marque.Game, page: marque.Page, p: Picture, w: f32, h: f32, dt: f32, still: bool) needs { Gpu } {
     d.zones.clear()
     d.since += dt
     d.blink += dt
@@ -1071,7 +1111,6 @@ pub fn Desk.draw(mut d: Desk, mut k: Ink, g: marque.Game, p: Picture, w: f32, h:
         d.turn = g.turn
         d.since = 0.0
     }
-    let page = marque.page_of(g)
     let all = Area { x: 0.0, y: 0.0, w: w, h: h }
     d.seen = all
     if g.phase > 0 {

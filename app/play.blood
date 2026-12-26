@@ -9,42 +9,79 @@ const LONGEST: f32 = 0.1
 /// Seconds between months while they run by themselves.
 const MONTH: f32 = 0.9
 
+/// Seconds after an action before it is saved, so that dragging a slider writes once.
+const SETTLE: f32 = 0.3
+
 /// The game and everything that shows it.
 pub struct Table {
     pub game: marque.Game
     pub desk: Desk
+    pub settings: Settings
+    /// Where saves and settings are kept, or nothing when there is nowhere.
+    folder: str = ""
+    saves: Saves
+    /// What the menu has to say about the last thing done there.
+    told: str = ""
     picture: Picture
     renderer: Renderer
     ink: Ink
-    /// Since the last month that ran by itself.
+    /// Since the last month that ran by itself, and since the last change to save.
     waited: f32 = 0.0
+    settled: f32 = 0.0
+    /// Points in the window for each one in the layout.
+    zoom: f32 = 1.0
 }
 
 pub fn Table.new(format: u32) -> Table needs { Gpu } {
-    Table { game: marque.Game {}, desk: Desk.new(), picture: Picture.new(), renderer: Renderer.new(format), ink: Ink.new(format) }
+    let none: Vec<str> = []
+    for _ in 0..KEEPS { none.push("") }
+    Table {
+        game: marque.Game {}, desk: Desk.new(), settings: Settings {}, saves: Saves { auto: "", slots: move none }
+        picture: Picture.new(), renderer: Renderer.new(format), ink: Ink.new(format)
+    }
+}
+
+/// Reads the player's saves and settings.
+fn Table.settle_in(mut t: Table, folder: str) needs { Win, std.sys.Fs } {
+    t.folder = folder.clone()
+    t.settings = read_settings(folder)
+    t.saves = read_saves(folder)
+    if t.saves.auto != "" { t.game.notice = 1 }
 }
 
 /// Moves on by `dt` seconds and draws a frame on `to`. `still` leaves out everything that moves.
 pub fn Table.frame(mut t: Table, to: u64, size: Size, dt: f32, still: bool) needs { Gpu } {
-    let w = size.w.to_f32()
-    let h = size.h.to_f32()
-    if t.desk.running && t.game.phase == 1 {
+    // Larger text leaves less room, so it stops growing where the layout would no longer fit.
+    let want = SIZES[t.settings.size].to_f32() / 100.0
+    t.zoom = std.f32.max(std.f32.min(want, std.f32.min(size.w.to_f32() / LEAST_W.to_f32(), size.h.to_f32() / LEAST_H.to_f32())), 0.5)
+    let w = size.w.to_f32() / t.zoom
+    let h = size.h.to_f32() / t.zoom
+    let calm = still || t.settings.still
+    if t.desk.running && t.game.phase == 1 && !t.desk.menu {
         t.waited += dt
         if t.waited >= MONTH {
             t.waited = 0.0
             t.desk.end_month(mut t.game)
         }
     } else { t.waited = MONTH }
+    t.settled = if t.desk.changed { t.settled + dt } else { 0.0 }
     t.desk.arrange(t.game, w, h)
-    t.picture.advance(t.game, mut t.renderer, dt, w, h, t.desk.stage, still)
+    t.picture.advance(t.game, mut t.renderer, dt, w, h, t.desk.stage, calm)
     t.picture.draw(t.game, mut t.renderer, to, size.px_w, size.px_h)
     t.ink.begin(size.px_w, size.px_h, size.px_w.to_f32() / w)
-    t.desk.draw(mut t.ink, t.game, t.picture, w, h, dt, still)
+    let page = if t.desk.menu { menu_page(t.game, t.settings, t.saves, t.told) } else { marque.page_of(t.game) }
+    if t.game.phase == 0 && !t.desk.menu {
+        page.open(.Row)
+        page.button(.Quiet, OP_MENU, 0, 0, true, "Saved games and settings")
+        page.close(.Row)
+    }
+    t.desk.draw(mut t.ink, t.game, page, t.picture, w, h, dt, calm)
     t.ink.flush(to)
 }
 
 /// Takes one event. Returns false when it asks to leave.
-pub fn Table.event(mut t: Table, e: Event) -> bool needs { Win } {
+pub fn Table.event(mut t: Table, from: Event) -> bool needs { Win } {
+    let e = Event { x: from.x / t.zoom, y: from.y / t.zoom, ..from }
     match e.kind {
         EV_QUIT => return false
         EV_KEYED => t.desk.key(mut t.game, e.key, e.mods, e.button != 0)
@@ -64,9 +101,81 @@ pub fn Table.event(mut t: Table, e: Event) -> bool needs { Win } {
     true
 }
 
+/// Saves the game being played, or forgets one that is over.
+fn Table.save(mut t: Table) needs { Win, std.sys.Fs } {
+    t.desk.changed = false
+    if t.game.phase == 1 { let _ = write_game(t.folder, .None, t.game) }
+    else if t.game.phase > 1 && t.folder != "" { let _ = try { std.sys.Fs.remove("${t.folder}${file_of(.None)}")?; true } catch { _ => false } }
+}
+
+/// Puts another game on the table.
+fn Table.take_up(mut t: Table, move g: marque.Game) {
+    t.game = move g
+    t.desk.menu = false
+    t.desk.running = false
+    t.desk.turn_page()
+}
+
+/// Carries out what the menu and the title asked for. Returns false to leave.
+fn Table.orders(mut t: Table) -> bool needs { Win, std.sys.Fs } {
+    let stay = true
+    let settings = t.settings
+    for o in std.mem.take(mut t.desk.orders) {
+        match o.op {
+            // Any number will do for a seed, and no two games start on the same nanosecond.
+            marque.OP_START => t.desk.perform(mut t.game, marque.Deed { op: marque.OP_START, a: (std.perf.now_ns() & 0x3FFFFFFF).to_i32() })
+            marque.OP_NOTICE => if read_game(t.folder, .None) is .Some(g) { t.take_up(move g) }
+            OP_MENU => {
+                t.save()
+                t.saves = read_saves(t.folder)
+                t.told = ""
+                t.desk.menu = true
+                t.desk.running = false
+                t.desk.turn_page()
+            }
+            OP_RESUME => {
+                t.desk.menu = false
+                t.desk.turn_page()
+            }
+            OP_KEEP => {
+                t.told = if write_game(t.folder, .Some(o.a.to_u64()), t.game) { "Saved in slot ${o.a + 1}." } else { "The game could not be saved. Is the disk full?" }
+                t.saves = read_saves(t.folder)
+            }
+            OP_FETCH => if read_game(t.folder, .Some(o.a.to_u64())) is .Some(g) {
+                t.take_up(move g)
+                t.desk.changed = true
+            } else { t.told = "That saved game could not be read." }
+            OP_FULL => t.settings.full = if o.a < 0 { !t.settings.full } else { o.a == 1 }
+            OP_SIZE => t.settings.size = o.a.to_u8()
+            OP_STILL => t.settings.still = o.a == 1
+            OP_VOLUME => {
+                t.settings.volume = o.a.to_u8()
+                t.desk.noise = .Some(.Press)
+            }
+            OP_LEAVE => {
+                t.save()
+                t.take_up(move marque.Game {})
+                t.saves = read_saves(t.folder)
+                if t.saves.auto != "" { t.game.notice = 1 }
+            }
+            OP_QUIT => stay = false
+            _ => {}
+        }
+    }
+    if t.settings != settings {
+        if t.settings.full != settings.full { Win.fullscreen(if t.settings.full { 1 } else { 0 }) }
+        write_settings(t.folder, t.settings)
+    }
+    if t.desk.noise is .Some(n) { sound(n, t.settings.volume) }
+    t.desk.noise = .None
+    if t.settled > SETTLE { t.save() }
+    stay
+}
+
 /// Plays until the window closes. `hidden` keeps the window off the screen, and `frames` above 0
-/// stops after that many, so the whole path to the display can be checked by a script.
-pub fn play(hidden: bool, frames: u64) -> u8 needs { Gpu, Win, std.sys.Stdio } {
+/// stops after that many, so the whole path to the display can be checked by a script. Saves go in
+/// `folder`, or where the system keeps such things when it is empty.
+pub fn play(hidden: bool, frames: u64, folder: str) -> u8 needs { Gpu, Win, std.sys.Stdio, std.sys.Fs } {
     if Win.open("Marque", 1440, 900, LEAST_W, LEAST_H, if hidden { 1 } else { 0 }) == 0 {
         let said: [u8; 512] = [0; 512]
         let n = Win.fault(mut said)
@@ -90,6 +199,11 @@ pub fn play(hidden: bool, frames: u64) -> u8 needs { Gpu, Win, std.sys.Stdio } {
         Win.close()
         return 1
     }
+    let place: [u8; 1024] = [0; 1024]
+    let long = Win.folder(mut place)
+    // A script's window leaves the player's own saves alone.
+    if folder != "" { t.settle_in("$folder/") } else if !hidden && frames == 0 { t.settle_in(std.text.from_utf8_slice(place[..long]) ?? "") }
+    if t.settings.full { Win.fullscreen(1) }
     let size = Size {}
     let shown = Size {}
     let last = std.perf.now_ns()
@@ -101,15 +215,7 @@ pub fn play(hidden: bool, frames: u64) -> u8 needs { Gpu, Win, std.sys.Stdio } {
     while open {
         let e = Event {}
         while Win.next(0, mut e) != 0 { if !t.event(e) { open = false } }
-        match t.desk.ask {
-            // Any number will do for a seed, and no two games start on the same nanosecond.
-            .Start => t.desk.perform(mut t.game, marque.Deed { op: marque.OP_START, a: (std.perf.now_ns() & 0x3FFFFFFF).to_i32() })
-            .Continue => {}
-            .Fullscreen => Win.fullscreen(1 - Win.is_fullscreen())
-            .Quit => open = false
-            .Nothing => {}
-        }
-        t.desk.ask = .Nothing
+        if !t.orders() { open = false }
 
         Win.size(mut size)
         if size.px_w != shown.px_w || size.px_h != shown.px_h {
@@ -143,6 +249,7 @@ pub fn play(hidden: bool, frames: u64) -> u8 needs { Gpu, Win, std.sys.Stdio } {
             Win.cursor(want)
         }
     }
+    if t.desk.changed { t.save() }
     let wrong = fault()
     Win.close()
     if frames > 0 { std.sys.Stdio.eprintln("drew $drawn frames at ${shown.px_w}x${shown.px_h}, missed $missed") }

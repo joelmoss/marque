@@ -1,0 +1,57 @@
+name: Desktop
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+env:
+  BLOOD: 0.0.23
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, archive: blood-0.0.23-macos-arm64.tar.gz }
+          - { os: ubuntu-24.04, archive: blood-0.0.23-linux-x86_64.tar.gz }
+          - { os: windows-latest, archive: blood-0.0.23-windows-x86_64.zip }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries SDL3 needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends lld llvm cmake ninja-build pkg-config xvfb xauth mesa-vulkan-drivers libvulkan1 \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxfixes-dev libwayland-dev wayland-protocols \
+            libxkbcommon-dev libegl-dev libgles-dev libudev-dev libdbus-1-dev libasound2-dev libpulse-dev libpipewire-0.3-dev
+      - name: Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$HOME/.blood/bin" && cd "$HOME/.blood/bin"
+          gh release download "v$BLOOD" -R anomalyco/blood -p '${{ matrix.archive }}' -p SHA256SUMS.txt
+          grep '${{ matrix.archive }}' SHA256SUMS.txt | (sha256sum -c - 2>/dev/null || shasum -a 256 -c -)
+          case '${{ matrix.archive }}' in *.zip) unzip -q '${{ matrix.archive }}' ;; *) tar -xzf '${{ matrix.archive }}' ;; esac
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: tools/vendor.sh
+      - name: Rules
+        run: blood test game_tests.blood
+      - name: Desktop tests
+        # A runner without a GPU driver cannot draw, so Windows stops at building.
+        if: runner.os != 'Windows'
+        run: tools/desktop.sh test
+      - run: tools/desktop.sh
+      - name: Draw to a display
+        if: runner.os == 'Linux'
+        run: SDL_VIDEODRIVER=x11 xvfb-run -a -s "-screen 0 1600x1000x24" dist/Marque/marque --frames 20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Marque-${{ runner.os }}
+          path: |
+            dist/Marque
+            dist/Marque.app

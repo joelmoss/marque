@@ -18,5 +18,6 @@ Package {
             ld_flags: ["-Wl,-rpath,@loader_path/lib"]
         }
         linux: Link { libs: ["m", "dl"], ld_flags: ["-pthread"] }
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

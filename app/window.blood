@@ -42,5 +42,8 @@ pub extern service Win {
     fn is_fullscreen() -> u32 = "mq_win_is_fullscreen"
     fn cursor(kind: u32) = "mq_win_cursor"
     fn folder(mut out: [u8]) -> u64 = "mq_win_folder"
+    fn sound(samples: [f32]) = "mq_win_sound"
+    fn bytes(g: marque.Game, mut out: [u8]) = "mq_win_bytes"
+    fn restore(mut g: marque.Game, saved: [u8]) = "mq_win_restore"
     fn close() = "mq_win_close"
 }

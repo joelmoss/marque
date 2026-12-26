@@ -19,7 +19,7 @@ fn has(args: [str], name: str) -> bool {
     false
 }
 
-pub fn shot(args: [str], path: str) -> u8 needs { Gpu, std.sys.Fs, std.sys.Stdio } {
+pub fn shot(args: [str], path: str) -> u8 needs { Gpu, Win, std.sys.Fs, std.sys.Stdio } {
     try {
         let size = after(args, "--size")
         let w: u32 = 1440
@@ -53,6 +53,7 @@ pub fn shot(args: [str], path: str) -> u8 needs { Gpu, std.sys.Fs, std.sys.Stdio
         for key in std.text.split(after(args, "--keys"), ",") {
             if key == "" { continue }
             t.desk.key(mut t.game, std.num.parse_u32(key)?, 0, false)
+            let _ = t.orders()
             t.frame(view, size_, 0.0, true)
         }
         if has(args, "--bare") {

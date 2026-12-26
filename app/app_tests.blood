@@ -1,0 +1,161 @@
+/// Checks the desktop game without a window: every page at every size, the keys, and saved games.
+namespace marque.app
+
+/// A company a few months in, with a car on sale, so that most pages have something on them.
+priv fn going() -> marque.Game {
+    let g = marque.new_game(42, 1)
+    marque.set_name(mut g, "Test Motors")
+    for (op, a, b) in [(4u32, 0i32, 0i32), (5, 0, 0), (6, 0, 0), (13, 0, 1), (14, 0, 40), (12, 0, 1), (17, 0, 2), (2, 0, 0), (2, 0, 0), (2, 0, 0)] { let _ = marque.act(mut g, op, a, b) }
+    g
+}
+
+priv fn table(move g: marque.Game) -> Table needs { Gpu } {
+    assert Gpu.open() == 1
+    let t = Table.new(RGBA8)
+    t.game = move g
+    t
+}
+
+/// Lays out one still frame.
+priv fn show(mut t: Table, view: u64, w: u32, h: u32) needs { Gpu } { t.frame(view, Size { w: w, h: h, px_w: w, px_h: h }, 0.0, true) }
+
+test "controls stay inside the window and clear of each other on every page at every size" {
+    provide { Gpu } {
+        let t = table(move going())
+        for (w, h) in [(760u32, 560u32), (1100, 700), (1440, 900), (3440, 1440)] {
+            let view = Gpu.view(Gpu.texture(w, h, RGBA8, 1, 1, 1), 0, 1)
+            for screen in 0..9u8 {
+                t.desk.turn_page()
+                t.desk.menu = screen == 7
+                t.game.phase = if screen == 8 { 0 } else { 1 }
+                t.game.screen = std.num.min(screen, 6)
+                show(mut t, view, w, h)
+                assert t.desk.zones.len() > 3
+                for i in 0..t.desk.zones.len() {
+                    let a = t.desk.zones[i].area
+                    assert a.x >= -0.5 && a.x + a.w <= w.to_f32() + 0.5
+                    assert a.w > 0.0 && a.h > 0.0
+                    for j in i + 1..t.desk.zones.len() {
+                        let b = t.desk.zones[j].area
+                        // Labels on the map may overlap, and what is scrolled away is hidden.
+                        if t.desk.zones[i].place != t.desk.zones[j].place || t.desk.zones[i].place == IN_PICTURE { continue }
+                        let over = std.f32.min(a.x + a.w, b.x + b.w) - std.f32.max(a.x, b.x)
+                        let down = std.f32.min(a.y + a.h, b.y + b.h) - std.f32.max(a.y, b.y)
+                        let hidden = a.y >= t.desk.zones[i].seen.y + t.desk.zones[i].seen.h || b.y >= t.desk.zones[j].seen.y + t.desk.zones[j].seen.h
+                        assert hidden || over <= 0.5 || down <= 0.5
+                    }
+                }
+                let dock = t.desk.stage.w
+                for z in t.desk.zones { if z.place == IN_DOCK { assert z.area.x + z.area.w <= dock } }
+            }
+        }
+        assert fault() == ""
+    }
+}
+
+test "the tab key reaches every control that can be used, and comes back round" {
+    provide { Gpu } {
+        let t = table(move going())
+        let view = Gpu.view(Gpu.texture(1100, 700, RGBA8, 1, 1, 1), 0, 1)
+        for screen in 0..7u8 {
+            t.desk.turn_page()
+            t.game.screen = screen
+            show(mut t, view, 1100, 700)
+            let want: u64 = 0
+            for z in t.desk.zones { if z.on { want += 1 } }
+            t.desk.key(mut t.game, K_TAB, 0, false)
+            let first = t.desk.focus
+            let met: u64 = 1
+            while met < 500 {
+                show(mut t, view, 1100, 700)
+                t.desk.key(mut t.game, K_TAB, 0, false)
+                if t.desk.focus == first { break }
+                met += 1
+            }
+            assert met == want
+        }
+    }
+}
+
+test "keys build a car, move a slider and end the month" {
+    provide { Gpu } {
+        let t = table(move marque.new_game(7, 0))
+        let view = Gpu.view(Gpu.texture(1100, 700, RGBA8, 1, 1, 1), 0, 1)
+        show(mut t, view, 1100, 700)
+        t.desk.key(mut t.game, '4', 0, false)
+        assert t.game.screen == marque.SCREEN_DESIGN
+        show(mut t, view, 1100, 700)
+        for i in 0..t.desk.zones.len() { if t.desk.zones[i].id == id_of(IN_PANEL, marque.OP_BUILD, 0, 0) { t.desk.focus = t.desk.zones[i].id } }
+        t.desk.ring = true
+        t.desk.key(mut t.game, K_RETURN, 0, false)
+        assert t.game.serials == 1
+        t.desk.key(mut t.game, '2', 0, false)
+        show(mut t, view, 1100, 700)
+        t.desk.focus = id_of(IN_PANEL, marque.OP_WAGE, 0, -1)
+        let wage = t.game.wage
+        t.desk.key(mut t.game, K_RIGHT, 0, false)
+        assert t.game.wage == wage + 5
+        t.desk.key(mut t.game, K_ESCAPE, 0, false)
+        t.desk.ring = false
+        t.desk.key(mut t.game, K_SPACE, 0, false)
+        assert t.game.turn == 1
+    }
+}
+
+test "a name is typed, corrected and kept to what fits" {
+    provide { Gpu } {
+        let t = table(move marque.Game {})
+        let view = Gpu.view(Gpu.texture(1100, 700, RGBA8, 1, 1, 1), 0, 1)
+        show(mut t, view, 1100, 700)
+        t.desk.focus = ID_NAME
+        t.desk.typed(mut t.game, "Acne")
+        t.desk.key(mut t.game, K_LEFT, 0, false)
+        t.desk.key(mut t.game, K_BACKSPACE, 0, false)
+        t.desk.typed(mut t.game, "m")
+        assert marque.firm_typed(t.game) == "Acme"
+        t.desk.key(mut t.game, K_END, 0, false)
+        t.desk.typed(mut t.game, " <Motor> Company of Detroit")
+        assert marque.firm_typed(t.game) == "Acme Motor Company o"
+        for _ in 0..30u64 { t.desk.key(mut t.game, K_BACKSPACE, 0, false) }
+        assert marque.firm_typed(t.game) == ""
+    }
+}
+
+test "a saved game carries on exactly where it stopped" {
+    provide { std.sys.Host, Win } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path()}/"
+        let g = going()
+        assert read_saves(folder).slots[1] == ""
+        assert write_game(folder, .Some(1), g)
+        assert read_saves(folder).slots[1] == "Test Motors, April 1908"
+        let .Some(back) = read_game(folder, .Some(1)) else { assert false; return }
+        for _ in 0..12u64 {
+            marque.end_month(mut g)
+            marque.end_month(mut back)
+        }
+        assert back.cash == g.cash && back.rng == g.rng && back.turn == 15
+        // A file cut short, or from another version, is not a game.
+        let bytes = std.sys.Fs.read("${folder}slot-2.marque")?
+        std.sys.Fs.write("${folder}slot-1.marque", bytes[..bytes.len() - 8].to_vec())?
+        assert read_game(folder, .Some(0)) is .None
+        bytes[0] = 99
+        std.sys.Fs.write("${folder}slot-1.marque", bytes)?
+        assert read_game(folder, .Some(0)) is .None
+    }
+}
+
+test "settings survive being written, and nonsense is ignored" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path()}/"
+        assert read_settings(folder) == Settings {}
+        let s = Settings { full: true, size: 2, still: true, volume: 3 }
+        write_settings(folder, s)
+        assert read_settings(folder) == s
+        std.sys.Fs.write("${folder}settings.txt", std.bytes.of_str("size=9\nvolume=loud\nhats\nvolume=200\n"))?
+        assert read_settings(folder) == Settings { volume: 10 }
+    }
+}
